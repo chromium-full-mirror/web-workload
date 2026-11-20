@@ -2,6 +2,7 @@ import { API_CONFIG as DECISION_MODEL_API } from './apis/decision_model.js';
 import { API_CONFIG as LANGUAGE_MODEL_API } from './apis/language_model.js';
 import { API_CONFIG as LANGUAGE_MODEL_QUALITY_API }
   from './apis/language_model_quality.js';
+import { API_CONFIG as SUMMARIZER_API } from './apis/summarizer.js';
 import { offloadModel, setProgress, updateUI } from './runner.js';
 
 const startBtn = document.getElementById('start-button');
@@ -16,6 +17,7 @@ const API_CONFIGS = Object.freeze([
   LANGUAGE_MODEL_API,
   LANGUAGE_MODEL_QUALITY_API,
   DECISION_MODEL_API,
+  SUMMARIZER_API,
 ]);
 
 function getApiConfig(apiName) {
@@ -115,12 +117,25 @@ async function runAITest(apiConfig) {
     const enabledStories =
       storiesParam ? storiesParam.split(',') : apiConfig.defaultStories;
 
-    const firstStory = enabledStories.map(k => storiesMap[k]).find(Boolean);
-    if (!firstStory) {
+    const requestedStories = enabledStories
+      .map(k => storiesMap[k])
+      .filter(Boolean);
+    if (requestedStories.length === 0) {
       throw new Error('No valid stories were executed.');
     }
+    // Prefer the first supported story for initial model download/warmup so
+    // story ordering does not cause an unsupported story (e.g. teaser_context
+    // under ?preference=speed) to fail before the per-story skip loop.
+    let downloadStory = requestedStories[0];
+    for (const story of requestedStories) {
+      const status = await apiConfig.availability(story.createOptions);
+      if (['available', 'downloadable', 'downloading'].includes(status)) {
+        downloadStory = story;
+        break;
+      }
+    }
     const downloadTimeMs =
-      await downloadModel(apiConfig, firstStory.createOptions);
+      await downloadModel(apiConfig, downloadStory.createOptions);
 
     const results = {};
     let isFirst = true;

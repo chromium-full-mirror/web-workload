@@ -1,4 +1,5 @@
 import { average, measureStreamingRun, runColdAndWarm } from '../runner.js';
+import { computeStreamingMetrics } from './streaming_metrics.js';
 
 const EMOJI_PROMPT =
   `You are a Strict Analyst system. Your sole function is to execute sentiment analysis on product reviews with clinical precision. You must categorize the sentiment into exactly one of these five emoji markers: 😍 (Perfect), 🙂 (Very Good), 😐 (Good), 🙁 (Bad), or 😠 (Terrible).
@@ -52,10 +53,6 @@ const TOOL_CALLING_PROMPT =
   'Hello, how are you? What is the current weather in San Francisco, CA in ' +
   'fahrenheit, and what is the current stock price of GOOG? Use the ' +
   'provided tools.';
-
-// Drafter lookahead for speculative decoding (MTP): the number of tokens the
-// drafter proposes per verification step. Must match Chrome's drafter config.
-const MTP_GAMMA = 4;
 
 // Shared create options. Frozen so stories can hand the same object to
 // callers without copying it first. Object.freeze is shallow, which is
@@ -345,36 +342,16 @@ async function runLanguageModelIteration(storyDef, session, promptContent) {
   const tokens = promptOptions.responseConstraint ?
     await countResponseTokens(session, streamRes.responseText) :
     Math.max(0, session.contextUsage - initialUsage - inputTokens - 3);
-  // Speculative decoding (MTP) acceptance rate.
-  // Accounts for partial final chunk cut off by EOS using expected value:
-  // A = (tokens - chunkCount) / (chunkCount - 0.5)
-  // Emitted to window.metrics only for MTP stories to avoid noise and
-  // dead series on non-MTP stories.
-  const acceptanceRate = streamRes.chunkCount > 0 ?
-    ((tokens - streamRes.chunkCount) / (streamRes.chunkCount - 0.5)) /
-      MTP_GAMMA :
-    0;
-
-  const firstChunkTokens = storyDef.recordAcceptanceRate ?
-    1 + acceptanceRate * MTP_GAMMA :
-    await countChunkTokens(session, streamRes.firstChunk);
-  // Exclude the first chunk's tokens to measure decode rate after the first
-  // chunk arrives.
-  const decodeTokens = Math.max(0, tokens - firstChunkTokens);
-  const tokensPerSecond = streamRes.durationSec > 0 ?
-    decodeTokens / streamRes.durationSec :
-    0;
+  const metrics = await computeStreamingMetrics({
+    streamRes,
+    tokens,
+    recordAcceptanceRate: storyDef.recordAcceptanceRate,
+    countFirstChunkTokens: (chunk) => countChunkTokens(session, chunk),
+  });
 
   return {
     measureContextUsageTimeMs,
-    timeToFirstTokenMs: streamRes.timeToFirstTokenMs,
-    totalTimeMs: streamRes.totalTimeMs,
-    decodeTokens,
-    decodeDurationSec: streamRes.durationSec,
-    chunkCount: streamRes.chunkCount,
-    tokensPerSecond,
-    acceptanceRate,
-    responseText: streamRes.responseText,
+    ...metrics,
   };
 }
 

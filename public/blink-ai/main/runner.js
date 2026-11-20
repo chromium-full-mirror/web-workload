@@ -41,8 +41,12 @@ export async function measureStreamingRun(startStream) {
   let chunkCount = 0;
 
   for await (const chunk of stream) {
+    // Writing Assistance APIs (e.g. AISummarizer) emit a final empty string
+    // chunk on the is_complete callback; skip it so chunkCount, firstChunk,
+    // and MTP acceptanceRate are not skewed.
+    if (chunk === '') continue;
     chunkCount++;
-    if (!firstChunkTime) {
+    if (firstChunkTime === undefined) {
       firstChunk = chunk;
       firstChunkTime = performance.now();
       timeToFirstTokenMs = firstChunkTime - startTime;
@@ -65,8 +69,12 @@ export async function measureStreamingRun(startStream) {
     }
   }
 
-  const totalTimeMs = performance.now() - startTime;
-  const durationSec = (performance.now() - firstChunkTime) / 1000;
+  if (firstChunkTime === undefined) {
+    throw new Error('Streaming run completed without emitting any chunks.');
+  }
+  const endTime = performance.now();
+  const totalTimeMs = endTime - startTime;
+  const durationSec = (endTime - firstChunkTime) / 1000;
 
   return {
     timeToFirstTokenMs,
@@ -107,12 +115,15 @@ export async function runColdAndWarm({
     session.destroy();
   }
 
+  const warmSessionCreationTimeMs = [];
   const warmResults = [];
   for (let i = 0; i < WARM_RUNS; i++) {
     updateUI(
       'running', `Executing warm prompt ${i + 1}/${WARM_RUNS}...`, '--',
       'Running');
+    const warmStartCreate = performance.now();
     const warmSession = await createSession();
+    warmSessionCreationTimeMs.push(performance.now() - warmStartCreate);
     try {
       const warmRes = await runIteration(warmSession, /* isCold= */ false);
       warmResults.push(warmRes);
@@ -124,5 +135,10 @@ export async function runColdAndWarm({
     }
   }
 
-  return { sessionCreationTimeMs, coldResult, warmResults };
+  return {
+    sessionCreationTimeMs,
+    warmSessionCreationTimeMs,
+    coldResult,
+    warmResults,
+  };
 }
