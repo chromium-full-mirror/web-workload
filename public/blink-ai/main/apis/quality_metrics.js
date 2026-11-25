@@ -11,15 +11,17 @@ export function mean(values) {
 // --- MMLU ---
 
 // Extracts the chosen letter from a model response. Handles responses
-// constrained to a JSON string enum (`"B"`) as well as free-form text such as
-// `B`, `(B)`, `B. Paris` or `The answer is B`. Returns null when no choice can
-// be found.
+// constrained to a JSON object (`{"letter_answer": "B"}`) as well as free-form
+// text such as `B`, `(B)`, `B. Paris` or `The answer is B`. Returns null when
+// no choice can be found.
 export function parseMultipleChoice(response) {
   if (typeof response !== 'string') return null;
   let text = response.trim();
   try {
     const parsed = JSON.parse(text);
-    if (typeof parsed === 'string') text = parsed.trim();
+    if (typeof parsed?.letter_answer === 'string') {
+      text = parsed.letter_answer.trim();
+    }
   } catch {
     // Not JSON; fall through to free-form parsing.
   }

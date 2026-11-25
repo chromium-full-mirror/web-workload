@@ -46,8 +46,22 @@ const AUDIO_CREATE_OPTIONS = Object.freeze({
   expectedOutputs: [{ type: 'text', languages: ['en'] }],
 });
 
+// Constrain responses to a JSON object (`{"letter_answer": "A"}`) rather than
+// a bare JSON string enum (`"A"`) or single-token RegExp (`/^[A-D]$/`). A bare
+// string enum forces an unexpected leading quote after `Answer:`, and a
+// single-token RegExp forces choice selection at token 0 where Gemma 4 exhibits
+// positional bias toward "A". Prompting for and constraining to a JSON object
+// keeps the prefix in-distribution and improves accuracy on both Nano v3 and
+// Gemma 4.
 const MMLU_PROMPT_OPTIONS = Object.freeze({
-  responseConstraint: { type: 'string', enum: MMLU_CHOICES },
+  responseConstraint: {
+    type: 'object',
+    properties: {
+      letter_answer: { type: 'string', enum: MMLU_CHOICES },
+    },
+    required: ['letter_answer'],
+    additionalProperties: false,
+  },
 });
 const DEFAULT_PROMPT_OPTIONS = Object.freeze({});
 
@@ -82,8 +96,9 @@ function buildMmluPrompt(example) {
     .map((choice, i) => `${MMLU_CHOICES[i]}. ${choice}`)
     .join('\n');
   return `The following is a multiple choice question about ${subject}. ` +
-    'Answer with only the letter (A, B, C, or D) of the correct choice.\n\n' +
-    `${example.question}\n${choices}\nAnswer:`;
+    'Respond with a JSON object of the form {"letter_answer": "A"} ' +
+    'containing only the letter (A, B, C, or D) of the correct choice.\n\n' +
+    `${example.question}\n${choices}`;
 }
 
 const MMLU = Object.freeze({
