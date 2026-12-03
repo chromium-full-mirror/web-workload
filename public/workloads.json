@@ -303,11 +303,11 @@
             "tags": ["webai-benchmark"]
         },
         {
-            "title": "Built-in AI Benchmark",
+            "title": "ChiaPerf",
             "help": "Built-in AI Performance Benchmark",
-            "group": "blink-ai",
+            "group": "chiaperf",
             "branch": "main",
-            "source": "https://chromium.googlesource.com/web-workload/+/refs/heads/main/public/blink-ai",
+            "source": "https://chromium.googlesource.com/web-workload/+/refs/heads/main/public/chiaperf",
             "tags": ["ai-benchmark", "LanguageModel", "PromptAPI"]
         }
     ]

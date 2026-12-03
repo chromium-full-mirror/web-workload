@@ -1,10 +1,10 @@
-# Blink-AI quality datasets
+# ChiaPerf quality datasets
 
 Fixed, seeded subsets used by the `quality_*` stories in
 `../main/apis/language_model_quality.js`. Regenerate them with:
 
 ```
-python3 tools/blink-ai/prepare_quality_datasets.py --num-examples=100 --seed=0
+python3 tools/chiaperf/prepare_quality_datasets.py --num-examples=100 --seed=0
 ```
 
 The script needs only the Python standard library, `ffmpeg` and `ffprobe`.

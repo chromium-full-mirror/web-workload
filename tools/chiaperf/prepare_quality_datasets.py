@@ -2,10 +2,10 @@
 # Copyright 2026 The Chromium Authors
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
-"""Builds the fixed evaluation subsets used by the blink-ai quality stories.
+"""Builds the fixed evaluation subsets used by the ChiaPerf quality stories.
 
 Writes JSONL files, media, and per-dataset LICENSE files into
-`public/blink-ai/dataset/`:
+`public/chiaperf/dataset/`:
 
   mmlu/test.jsonl + LICENSE                  MMLU (cais/mmlu, "all", "test")
   mmmu/val.jsonl + images/*.jpg + LICENSE    MMMU (MMMU/MMMU, validation split)
@@ -16,8 +16,8 @@ Examples are sampled with a fixed seed so the subsets are reproducible. Only
 the Python standard library and the `ffmpeg`/`ffprobe` binaries are required.
 
 Usage:
-  python3 tools/blink-ai/prepare_quality_datasets.py [--num-examples=100]
-  python3 tools/blink-ai/prepare_quality_datasets.py --datasets=license
+  python3 tools/chiaperf/prepare_quality_datasets.py [--num-examples=100]
+  python3 tools/chiaperf/prepare_quality_datasets.py --datasets=license
 """
 
 from __future__ import annotations
@@ -50,7 +50,7 @@ AUDIO_SAMPLE_RATE = 16000
 AUDIO_MAX_SECONDS = 20
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
-DEFAULT_OUT_DIR = REPO_ROOT / "public" / "blink-ai" / "dataset"
+DEFAULT_OUT_DIR = REPO_ROOT / "public" / "chiaperf" / "dataset"
 
 
 def http_get(url: str, retries: int = 10,
@@ -512,7 +512,7 @@ def main() -> None:
   parser.add_argument("--out-dir", type=pathlib.Path, default=DEFAULT_OUT_DIR)
   parser.add_argument("--cache-dir", type=pathlib.Path,
                       default=pathlib.Path.home() / ".cache" /
-                      "blink_ai_quality")
+                      "chiaperf_quality")
   parser.add_argument("--num-examples", type=int, default=100)
   parser.add_argument("--seed", type=int, default=0)
   parser.add_argument("--datasets",

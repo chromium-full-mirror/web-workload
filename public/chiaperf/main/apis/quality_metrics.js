@@ -1,4 +1,4 @@
-// Pure scoring helpers for the blink-ai quality stories. Kept free of DOM and
+// Pure scoring helpers for the ChiaPerf quality stories. Kept free of DOM and
 // Prompt API dependencies so they can be unit tested outside the browser.
 
 export const MULTIPLE_CHOICE_LABELS = Object.freeze(['A', 'B', 'C', 'D']);
