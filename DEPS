@@ -133,7 +133,7 @@ vars = {
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling Motionmark v1.3.2
   # and whatever else without interference from each other.
-  'motionmark_main_revision': '81487004f219d484bfeb010eca258d4ebe099b0e',
+  'motionmark_main_revision': '2722f61c4b49007e6a6aa6e7c7414f86d2a63b26',
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling Motionmark v1.3.2
   # and whatever else without interference from each other.
