@@ -1,8 +1,10 @@
 #! vpython3
 import argparse
 import enum
+import os
 from pathlib import Path
 import shlex
+import shutil
 import subprocess
 import sys
 import textwrap
@@ -17,14 +19,31 @@ def find_chrome_checkout(start: Path):
   for parent in start.absolute().parents:
     for candidate_name in CANDIDATES:
       candidate = parent / candidate_name / "src/tools/perf/cb"
-      print(candidate)
       if candidate.exists():
         return candidate
   return None
 
 
+def find_crossbench_bin(start: Path):
+  candidate = find_chrome_checkout(start)
+  if candidate:
+    return candidate
+  # Check local directories or submodules
+  for candidate_dir in (start / "crossbench", SCRIPT_PATH.parent / "crossbench",
+                        SCRIPT_PATH.parent / "third_party/crossbench"):
+    for bin_candidate in (candidate_dir / "cb.py",
+                          candidate_dir / "crossbench"):
+      if bin_candidate.exists():
+        return bin_candidate
+  for bin_name in ("crossbench", "cb", "cb.py"):
+    resolved = shutil.which(bin_name)
+    if resolved:
+      return Path(resolved)
+  return None
+
+
 SCRIPT_PATH = Path(__file__).absolute()
-DEFAULT_CROSSBENCH_BIN = find_chrome_checkout(SCRIPT_PATH.parents[1])
+DEFAULT_CROSSBENCH_BIN = find_crossbench_bin(SCRIPT_PATH.parents[1])
 
 
 class TestMode(enum.StrEnum):
@@ -92,6 +111,16 @@ def main():
       action="store_const",
       const=TestMode.COMPLETE)
 
+  parser.add_argument(
+      "--browser", help="Browser to pass to crossbench (e.g. chrome, chromium)")
+  parser.add_argument(
+      "--browser-args",
+      help="Extra browser arguments to pass to crossbench (e.g. --no-sandbox)")
+  parser.add_argument(
+      "--headless",
+      action="store_true",
+      help="Run browser in headless mode in crossbench")
+
   args = parser.parse_args()
   url = args.url or args.url_pos
   crossbench_bin = args.crossbench_bin or args.crossbench_bin_pos
@@ -115,7 +144,15 @@ def main():
   if not is_url_reachable(url):
     fail(f"URL {repr(url)} is not reachable.")
 
-  run_tests(url, crossbench_bin, args.test_mode)
+  extra_cb_flags = []
+  if args.browser:
+    extra_cb_flags.append(f"--browser={args.browser}")
+  if args.headless:
+    extra_cb_flags.append("--headless")
+  if args.browser_args:
+    extra_cb_flags.append(f"--browser-args={args.browser_args}")
+
+  run_tests(url, crossbench_bin, args.test_mode, extra_cb_flags)
 
 
 def is_url_reachable(url, timeout_secs=5):
@@ -157,11 +194,14 @@ def sh(*cmds):
     sys.exit(process.returncode)
 
 
-def run_tests(url: str, crossbench_bin: Path, test_mode: TestMode):
-  test_speedometer(url, crossbench_bin, test_mode)
-  test_jetstream(url, crossbench_bin, test_mode)
+def run_tests(url: str,
+              crossbench_bin: Path,
+              test_mode: TestMode,
+              extra_cb_flags: list[str] = ()):
+  test_speedometer(url, crossbench_bin, test_mode, extra_cb_flags)
+  test_jetstream(url, crossbench_bin, test_mode, extra_cb_flags)
   # TODO(cbruni): enable motionmark once crossbench stories selection is fixed on 1.3
-  # test_motionmark(url, crossbench_bin, test_mode)
+  # test_motionmark(url, crossbench_bin, test_mode, extra_cb_flags)
   # TODO(cbruni): add DOM ops workload
   # TODO(cbruni): add memory workload test
 
@@ -180,7 +220,10 @@ SPEEDOMETER_VERSIONS = (
 SPEEDOMETER_STABLE_PATH = "v3.0"
 
 
-def test_speedometer(url, crossbench_bin, test_mode: TestMode):
+def test_speedometer(url,
+                     crossbench_bin,
+                     test_mode: TestMode,
+                     extra_cb_flags: list[str] = ()):
   print("SPEEDOMETER:")
   for version, path in SPEEDOMETER_VERSIONS:
     extra_args = []
@@ -192,7 +235,7 @@ def test_speedometer(url, crossbench_bin, test_mode: TestMode):
 
     sh(crossbench_bin, f"speedometer_{version}",
        f"--url={url}/speedometer/{path}", "--fast", "--iterations=1",
-       *extra_args)
+       *extra_cb_flags, *extra_args)
 
 
 JETSTREAM_VERSIONS = (
@@ -207,7 +250,10 @@ JETSTREAM_VERSIONS = (
 JETSTREAM_STABLE_PATH = "v2.2"
 
 
-def test_jetstream(url, crossbench_bin, test_mode: TestMode):
+def test_jetstream(url,
+                   crossbench_bin,
+                   test_mode: TestMode,
+                   extra_cb_flags: list[str] = ()):
   print("JETSTREAM:")
   for version, path in JETSTREAM_VERSIONS:
     extra_args = []
@@ -220,7 +266,7 @@ def test_jetstream(url, crossbench_bin, test_mode: TestMode):
         extra_args = ["--stories=.*richards.*"]
 
     sh(crossbench_bin, f"jetstream_{version}", f"--url={url}/jetstream/{path}",
-       "--fast", *extra_args)
+       "--fast", *extra_cb_flags, *extra_args)
 
 
 MOTIONMARK_VERSIONS_FAST = (("1.3.1", "v1.3.1"),)
@@ -237,7 +283,10 @@ MOTIONMARK_VERSIONS_COMPLETE = (
 MOTIONMARK_STABLE_VERSION = "v1.3.1"
 
 
-def test_motionmark(url, crossbench_bin, test_mode: TestMode):
+def test_motionmark(url,
+                    crossbench_bin,
+                    test_mode: TestMode,
+                    extra_cb_flags: list[str] = ()):
   print("MOTIONMARK:")
   # Motionmark is too slow, let's only use a minimal version subset
   # https://crbug.com/400746865 hopefully will address this.
@@ -254,7 +303,7 @@ def test_motionmark(url, crossbench_bin, test_mode: TestMode):
     extra_args = ["--stories=.*Canvas Arc.*"]
   for version, path in versions:
     sh(crossbench_bin, f"motionmark_{version}",
-       f"--url={url}/motionmark/{path}", "--fast", *extra_args)
+       f"--url={url}/motionmark/{path}", "--fast", *extra_cb_flags, *extra_args)
 
 
 if __name__ == "__main__":

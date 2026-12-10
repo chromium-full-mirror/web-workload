@@ -1,0 +1,78 @@
+# Copyright 2026 The Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+#
+# Deploys web-workload main to https://browserben.ch (Firebase Hosting).
+# Source-less: started daily by Cloud Scheduler or manually with
+# `gcloud builds submit --no-source --config=cloudbuild.yaml`. Step logic lives
+# in cloudbuild/*.py and always runs from trusted official main; only main can
+# reach production live. See README.md and the Cloud Scheduler runbook.
+
+steps:
+  - id: checkout
+    name: node:20-bookworm
+    entrypoint: sh
+    args:
+      - -c
+      - git clone -q --depth 1 --branch main https://chromium.googlesource.com/web-workload trusted && exec python3 -m cloudbuild.checkout
+  - id: build
+    name: node:20-bookworm
+    entrypoint: python3
+    args: [-m, cloudbuild.build]
+  - id: prepare-firebase
+    name: gcr.io/cloud-builders/docker
+    entrypoint: sh
+    args:
+      - -c
+      - |
+        docker build -t firebase-python - <<'EOF'
+        FROM us-docker.pkg.dev/firebase-cli/us/firebase
+        RUN command -v python3 >/dev/null || (apt-get update -qq && apt-get install -y -qq --no-install-recommends python3 >/dev/null || apk add --no-cache python3)
+        EOF
+  - id: stage
+    name: firebase-python
+    entrypoint: python3
+    args: [-m, cloudbuild.stage]
+  - id: test
+    name: python:3.11-bookworm
+    entrypoint: python3
+    args: [-m, cloudbuild.test]
+  - id: subdomains
+    name: firebase-python
+    entrypoint: python3
+    args: [-m, cloudbuild.subdomains]
+  - id: promote
+    name: python:3.11-bookworm
+    entrypoint: python3
+    args: [-m, cloudbuild.promote]
+
+substitutions:
+  _BRANCH: main                 # source branch
+  _CHANNEL: autodeploy          # preview channel; _REF builds need their own
+  _CROSSBENCH_REV: origin/main  # pin if crossbench changes break the tests
+  _DEPLOY_SUBDOMAINS: 'false'   # also deploy chromium-workloads-{0..34}
+  _EXPIRES: 2d                  # preview channel lifetime
+  _FORCE: 'false'               # redeploy even if live is up to date
+  _PROMOTE_TO_LIVE: 'false'     # promote the tested preview to live
+  _REF: ''                      # Gerrit ref to stage, e.g. refs/changes/77/8381177/11
+  _REPO: https://chromium.googlesource.com/web-workload
+  _SITE: chromium-workloads     # Hosting site; use a scratch site to rehearse
+
+serviceAccount: projects/chromium-workloads/serviceAccounts/browserben-build@chromium-workloads.iam.gserviceaccount.com
+timeout: 3600s
+options:
+  machineType: E2_HIGHCPU_8
+  logging: CLOUD_LOGGING_ONLY
+  env:
+    - BRANCH=${_BRANCH}
+    - CHANNEL=${_CHANNEL}
+    - CROSSBENCH_REV=${_CROSSBENCH_REV}
+    - DEPLOY_SUBDOMAINS=${_DEPLOY_SUBDOMAINS}
+    - EXPIRES=${_EXPIRES}
+    - FORCE=${_FORCE}
+    - PROJECT_ID=${PROJECT_ID}
+    - PROMOTE_TO_LIVE=${_PROMOTE_TO_LIVE}
+    - PYTHONPATH=trusted
+    - REF=${_REF}
+    - REPO=${_REPO}
+    - SITE=${_SITE}

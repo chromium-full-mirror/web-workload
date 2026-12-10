@@ -75,3 +75,38 @@ In case of a broken deployment we can manually restore an old version via the
 - Open "Hosting"
 - "View" main "chromium-workloads" site
 - "Restore" one of the "Previous releases"
+
+### Cloud Build Staging & Integration Testing ☁️
+A daily Cloud Scheduler job runs [`cloudbuild.yaml`](./cloudbuild.yaml) as a
+source-less build that deploys the tip of `main`. The build can also be started
+manually; it always fetches `main` itself, so no local checkout is uploaded:
+```bash
+# Deploy to the 'autodeploy' preview channel and run integration tests
+gcloud builds submit --no-source --config=cloudbuild.yaml --project=chromium-workloads
+
+# Or deploy to the preview channel, test, and promote to live (browserben.ch) if tests pass:
+gcloud builds submit --no-source --config=cloudbuild.yaml --project=chromium-workloads \
+  --substitutions=_PROMOTE_TO_LIVE=true,_DEPLOY_SUBDOMAINS=true
+```
+The pipeline automatically:
+1. Fetches `main` and exits early if live already serves that commit
+   (use `_FORCE=true` to redeploy)
+2. Syncs all submodules (`Speedometer`, `JetStream`, etc.)
+3. Builds compiled workloads (`build.py`)
+4. Deploys to the temporary test preview channel (`autodeploy`)
+5. Runs `test-deployment.py` with Crossbench and headless Chrome
+6. Deploys the subdomain sites and promotes the tested version to live
+   (`https://browserben.ch/?ben=1`) only if tests succeed (when
+   `_PROMOTE_TO_LIVE=true` and `_DEPLOY_SUBDOMAINS=true`).
+
+To test without touching production, stage an unmerged change with
+`--substitutions=_REF=refs/changes/NN/CL/PS,_CHANNEL=ref-CL-PS`, or rehearse a full deploy on a
+scratch Hosting site with `--substitutions=_SITE=<scratch-site>,_PROMOTE_TO_LIVE=true`.
+Only `main` is ever promoted to `chromium-workloads`, and the subdomain sites are
+only deployed together with it.
+Only use `_REF` on changes you have reviewed: their build and test code runs with
+the build's deploy credentials.
+
+The step logic lives in [`cloudbuild/`](./cloudbuild) and always runs from a
+fresh checkout of official `main`, even for `_REF` builds, so unreviewed changes
+to these scripts never run with deploy permissions.
