@@ -78,3 +78,79 @@ export function corpusWordErrorRate(perUtterance) {
   const words = perUtterance.reduce((a, u) => a + u.referenceWords, 0);
   return words > 0 ? errors / words : 0;
 }
+
+// --- QuAC-style token F1 ---
+// Modeled on the official scorer's normalize_answer, f1_score and
+// leave_one_out_max (https://s3.amazonaws.com/my89public/quac/scorer.py),
+// but not identical to it; see quacF1().
+
+// Reduces a free-form model response to a short answer: first line only, with
+// common lead-ins and wrapping quotes removed.
+export function extractShortAnswer(response) {
+  const firstLine = String(response ?? '').trim().split('\n')[0] ?? '';
+  return firstLine
+    .replace(/^\s*(?:the\s+)?answer\s*(?:is)?\s*:?\s*/i, '')
+    .replace(/^["'`*]+|["'`*]+$/g, '')
+    .trim();
+}
+
+const QUAC_ARTICLES = new Set(['a', 'an', 'the']);
+const QUAC_CANNOT_ANSWER = 'cannotanswer';
+
+function normalizeQuacAnswer(text) {
+  const tokens = String(text ?? '')
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .split(/\s+/)
+    .filter(token => token && !QUAC_ARTICLES.has(token));
+  if (tokens.length === 2 && tokens[0] === 'cannot' && tokens[1] === 'answer') {
+    return [QUAC_CANNOT_ANSWER];
+  }
+  return tokens;
+}
+
+function tokenF1(prediction, reference) {
+  const pred = normalizeQuacAnswer(prediction);
+  const ref = normalizeQuacAnswer(reference);
+  const predNoAns = pred.length === 1 && pred[0] === QUAC_CANNOT_ANSWER;
+  const refNoAns = ref.length === 1 && ref[0] === QUAC_CANNOT_ANSWER;
+  if (predNoAns || refNoAns) {
+    return predNoAns && refNoAns ? 1 : 0;
+  }
+  if (pred.length === 0 && ref.length === 0) return 1;
+  if (pred.length === 0 || ref.length === 0) return 0;
+
+  const refCounts = new Map();
+  for (const token of ref) {
+    refCounts.set(token, (refCounts.get(token) ?? 0) + 1);
+  }
+  let common = 0;
+  for (const token of pred) {
+    const count = refCounts.get(token) ?? 0;
+    if (count > 0) {
+      common++;
+      refCounts.set(token, count - 1);
+    }
+  }
+  return common > 0 ? (2 * common) / (pred.length + ref.length) : 0;
+}
+
+// QuAC-style F1: the leave-one-annotator-out max token F1 across reference
+// answers. Unlike the official scorer, every turn counts (no min_f1 filter),
+// punctuation becomes a space instead of being removed, and the
+// CANNOTANSWER majority rule is not applied. Use it to track regressions
+// between runs, not to compare with published QuAC F1.
+export function quacF1(prediction, answers) {
+  if (!answers || answers.length === 0) return 0;
+  if (answers.length === 1) return tokenF1(prediction, answers[0]);
+  const scores = answers.map(answer => tokenF1(prediction, answer));
+  const leaveOneOut = scores.map((_, i) => {
+    let best = 0;
+    for (let j = 0; j < scores.length; j++) {
+      if (j !== i && scores[j] > best) best = scores[j];
+    }
+    return best;
+  });
+  return mean(leaveOneOut);
+}
