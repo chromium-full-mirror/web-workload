@@ -171,7 +171,7 @@ vars = {
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling webai-compute-benchmark main
   # and whatever else without interference from each other.
-  'webai_compute_benchmark_main_revision': 'dadf5d2c82b2e5d327889d13314ee03cd9c0c772',
+  'webai_compute_benchmark_main_revision': '20b3fbd0c803f7b5e988ab26d14511fd8ed7cacb',
 }
 
 # Only these hosts are allowed for dependencies in this DEPS file.
