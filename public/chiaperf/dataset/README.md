@@ -1,7 +1,7 @@
 # ChiaPerf quality datasets
 
 Fixed, seeded subsets used by the `quality_*` stories in
-`../main/apis/language_model_quality.js`. Regenerate them with:
+`../main/src/apis/language_model_quality.ts`. Regenerate them with:
 
 ```
 python3 tools/chiaperf/prepare_quality_datasets.py --num-examples=100 --seed=0

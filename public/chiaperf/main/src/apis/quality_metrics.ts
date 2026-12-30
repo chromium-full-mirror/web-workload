@@ -1,9 +1,15 @@
 // Pure scoring helpers for the ChiaPerf quality stories. Kept free of DOM and
 // Prompt API dependencies so they can be unit tested outside the browser.
 
-export const MULTIPLE_CHOICE_LABELS = Object.freeze(['A', 'B', 'C', 'D']);
+export const MULTIPLE_CHOICE_LABELS = Object.freeze(
+  ['A', 'B', 'C', 'D'] as const);
 
-export function mean(values) {
+export interface TranscriptErrorCount {
+  errors: number;
+  referenceWords: number;
+}
+
+export function mean(values: readonly number[]): number {
   if (!values || values.length === 0) return 0;
   return values.reduce((a, b) => a + b, 0) / values.length;
 }
@@ -14,12 +20,17 @@ export function mean(values) {
 // constrained to a JSON object (`{"letter_answer": "B"}`) as well as free-form
 // text such as `B`, `(B)`, `B. Paris` or `The answer is B`. Returns null when
 // no choice can be found.
-export function parseMultipleChoice(response) {
+export function parseMultipleChoice(response: string): string | null {
   if (typeof response !== 'string') return null;
   let text = response.trim();
   try {
-    const parsed = JSON.parse(text);
-    if (typeof parsed?.letter_answer === 'string') {
+    const parsed: unknown = JSON.parse(text);
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      'letter_answer' in parsed &&
+      typeof parsed.letter_answer === 'string'
+    ) {
       text = parsed.letter_answer.trim();
     }
   } catch {
@@ -39,7 +50,7 @@ export function parseMultipleChoice(response) {
 // words only. This is lighter than Whisper's EnglishTextNormalizer (no number,
 // spelling or contraction normalization), so the WER is meant for tracking
 // regressions between runs, not for comparing with published results.
-export function normalizeTranscript(text) {
+export function normalizeTranscript(text: string | null | undefined): string[] {
   return String(text ?? '')
     .normalize('NFKC')
     .toLowerCase()
@@ -51,7 +62,10 @@ export function normalizeTranscript(text) {
     .filter(Boolean);
 }
 
-export function wordEditDistance(reference, hypothesis) {
+export function wordEditDistance(
+  reference: readonly string[],
+  hypothesis: readonly string[]
+): number {
   let prev = Array.from({ length: hypothesis.length + 1 }, (_, j) => j);
   for (let i = 1; i <= reference.length; i++) {
     const curr = [i];
@@ -67,13 +81,18 @@ export function wordEditDistance(reference, hypothesis) {
 
 // Returns the edit count and reference length for one utterance so callers
 // can compute corpus-level WER as sum(errors) / sum(referenceWords).
-export function transcriptErrors(reference, hypothesis) {
+export function transcriptErrors(
+  reference: string,
+  hypothesis: string
+): TranscriptErrorCount {
   const ref = normalizeTranscript(reference);
   const hyp = normalizeTranscript(hypothesis);
   return { errors: wordEditDistance(ref, hyp), referenceWords: ref.length };
 }
 
-export function corpusWordErrorRate(perUtterance) {
+export function corpusWordErrorRate(
+  perUtterance: readonly TranscriptErrorCount[]
+): number {
   const errors = perUtterance.reduce((a, u) => a + u.errors, 0);
   const words = perUtterance.reduce((a, u) => a + u.referenceWords, 0);
   return words > 0 ? errors / words : 0;
@@ -86,7 +105,7 @@ export function corpusWordErrorRate(perUtterance) {
 
 // Reduces a free-form model response to a short answer: first line only, with
 // common lead-ins and wrapping quotes removed.
-export function extractShortAnswer(response) {
+export function extractShortAnswer(response: string | null | undefined): string {
   const firstLine = String(response ?? '').trim().split('\n')[0] ?? '';
   return firstLine
     .replace(/^\s*(?:the\s+)?answer\s*(?:is)?\s*:?\s*/i, '')
@@ -97,7 +116,7 @@ export function extractShortAnswer(response) {
 const QUAC_ARTICLES = new Set(['a', 'an', 'the']);
 const QUAC_CANNOT_ANSWER = 'cannotanswer';
 
-function normalizeQuacAnswer(text) {
+function normalizeQuacAnswer(text: string | null | undefined): string[] {
   const tokens = String(text ?? '')
     .normalize('NFKC')
     .toLowerCase()
@@ -110,7 +129,7 @@ function normalizeQuacAnswer(text) {
   return tokens;
 }
 
-function tokenF1(prediction, reference) {
+function tokenF1(prediction: string, reference: string): number {
   const pred = normalizeQuacAnswer(prediction);
   const ref = normalizeQuacAnswer(reference);
   const predNoAns = pred.length === 1 && pred[0] === QUAC_CANNOT_ANSWER;
@@ -121,7 +140,7 @@ function tokenF1(prediction, reference) {
   if (pred.length === 0 && ref.length === 0) return 1;
   if (pred.length === 0 || ref.length === 0) return 0;
 
-  const refCounts = new Map();
+  const refCounts = new Map<string, number>();
   for (const token of ref) {
     refCounts.set(token, (refCounts.get(token) ?? 0) + 1);
   }
@@ -141,7 +160,10 @@ function tokenF1(prediction, reference) {
 // punctuation becomes a space instead of being removed, and the
 // CANNOTANSWER majority rule is not applied. Use it to track regressions
 // between runs, not to compare with published QuAC F1.
-export function quacF1(prediction, answers) {
+export function quacF1(
+  prediction: string,
+  answers: readonly string[]
+): number {
   if (!answers || answers.length === 0) return 0;
   if (answers.length === 1) return tokenF1(prediction, answers[0]);
   const scores = answers.map(answer => tokenF1(prediction, answer));

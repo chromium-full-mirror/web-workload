@@ -83,6 +83,9 @@ public/speedometer/main*
 public/web-tests/main*
 public/webai-compute-benchmark/main*
 
+# Ignore compiled TypeScript outputs:
+public/chiaperf/*/dist/
+
 # Python bytecode
 __pycache__/
 *.py[cod]

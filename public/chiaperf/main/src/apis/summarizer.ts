@@ -12,18 +12,56 @@
 // The `preference` URL parameter selects Chrome's performance preference:
 // `auto` (default), `speed`, or `capability`.
 
-import { average, measureStreamingRun, runColdAndWarm } from '../runner.js';
-import { computeStreamingMetrics } from './streaming_metrics.js';
+import {
+  type ApiConfig,
+  type Story,
+  type Summary,
+  average,
+  measureStreamingRun,
+  runColdAndWarm,
+} from '../runner.js';
+import {
+  type StreamingMetrics,
+  computeStreamingMetrics,
+} from './streaming_metrics.js';
 
-const VALID_PREFERENCES = Object.freeze(['auto', 'speed', 'capability']);
+interface SummarizerStoryDef {
+  name: string;
+  createOptions: SummarizerCreateOptions;
+  input: string;
+  summarizeOptions?: SummarizerSummarizeOptions;
+  recordAcceptanceRate?: boolean;
+}
 
-const BASE_CREATE_OPTIONS = Object.freeze({
+interface SummarizerStoryMetrics {
+  sessionCreationTimeMs: number;
+  warmSessionCreationTimeMs: number[];
+  coldTimeToFirstTokenMs: number;
+  coldTotalPromptTimeMs: number;
+  coldTokensPerSecond: number;
+  warmTimeToFirstTokenMs: number[];
+  warmTotalPromptTimeMs: number[];
+  warmTokensPerSecond: number[];
+  coldAcceptanceRate?: number;
+  warmAcceptanceRate?: number[];
+  [metricKey: string]: MetricValue;
+}
+
+type SummarizerStory = Story<SummarizerCreateOptions, SummarizerStoryMetrics>;
+
+const VALID_PREFERENCES: readonly PerformancePreference[] = Object.freeze([
+  'auto',
+  'speed',
+  'capability',
+]);
+
+const BASE_CREATE_OPTIONS = Object.freeze<SummarizerCreateCoreOptions>({
   format: 'plain-text',
   expectedInputLanguages: Object.freeze(['en']),
   outputLanguage: 'en',
 });
 
-const DEFAULT_SUMMARIZE_OPTIONS = Object.freeze({});
+const DEFAULT_SUMMARIZE_OPTIONS = Object.freeze<SummarizerSummarizeOptions>({});
 
 // Medium-length article (~260 words) used for TL;DR, headline, teaser, and MTP
 // stories.
@@ -237,21 +275,23 @@ const LONG_TRANSIT_ARTICLE =
 
 // --- URL parameter helpers ---
 
-function getPreference() {
+function getPreference(): PerformancePreference {
   const preference =
     new URLSearchParams(window.location.search).get('preference') ?? 'auto';
-  if (!VALID_PREFERENCES.includes(preference)) {
+  if (!VALID_PREFERENCES.includes(preference as PerformancePreference)) {
     throw new Error(
       `Unknown preference "${preference}", expected one of: ` +
       VALID_PREFERENCES.join(', '));
   }
-  return preference;
+  return preference as PerformancePreference;
 }
 
 // Applies the `?preference=` URL parameter to Summarizer options. `'auto'` is
 // the WebIDL default and `preference` is gated behind
 // `AISummarizationPerformancePreference`, so omit the key when `'auto'`.
-function withPreference(options) {
+function withPreference(
+  options: SummarizerCreateOptions
+): SummarizerCreateOptions {
   const preference = getPreference();
   return preference === 'auto' ? options : { ...options, preference };
 }
@@ -260,13 +300,20 @@ function withPreference(options) {
 
 // Counts tokens in `text` relative to the session's fixed prompt template
 // (`overhead = await session.measureInputUsage('')`).
-async function countTextTokens(session, text, overhead) {
+async function countTextTokens(
+  session: Summarizer,
+  text: string,
+  overhead: number
+): Promise<number> {
   if (!text) return 0;
   const withText = await session.measureInputUsage(text);
   return Math.max(0, withText - overhead);
 }
 
-async function runSummarizerIteration(storyDef, session) {
+async function runSummarizerIteration(
+  storyDef: SummarizerStoryDef,
+  session: Summarizer
+): Promise<StreamingMetrics> {
   const summarizeOptions =
     storyDef.summarizeOptions ?? DEFAULT_SUMMARIZE_OPTIONS;
   const streamRes = await measureStreamingRun(
@@ -276,7 +323,7 @@ async function runSummarizerIteration(storyDef, session) {
   // Measure '' once without per-call context so it matches countTextTokens()
   // and fixed template overhead cancels out cleanly.
   const overhead = await session.measureInputUsage('');
-  // Match language_model.js countResponseTokens(): +1 accounts for the EOS
+  // Match language_model.ts countResponseTokens(): +1 accounts for the EOS
   // token so throughput and MTP acceptance rate stay comparable across APIs.
   // Note: Writing Assistance APIs buffer and strip trailing newlines in Chrome
   // (NewlineBuffer in
@@ -297,11 +344,11 @@ async function runSummarizerIteration(storyDef, session) {
 
 // --- Stories ---
 
-function createSummarizerStory(storyDef) {
+function createSummarizerStory(storyDef: SummarizerStoryDef): SummarizerStory {
   return Object.freeze({
     name: storyDef.name,
     createOptions: storyDef.createOptions,
-    run: async () => {
+    run: async (): Promise<SummarizerStoryMetrics> => {
       if (storyDef.recordAcceptanceRate && getPreference() === 'speed') {
         throw new Error(
           `${storyDef.name} requires speculative decoding (MTP), which is ` +
@@ -319,7 +366,7 @@ function createSummarizerStory(storyDef) {
         runIteration: (session) => runSummarizerIteration(storyDef, session),
       });
 
-      const metrics = {
+      const metrics: SummarizerStoryMetrics = {
         sessionCreationTimeMs,
         warmSessionCreationTimeMs,
         coldTimeToFirstTokenMs: coldResult.timeToFirstTokenMs,
@@ -338,7 +385,7 @@ function createSummarizerStory(storyDef) {
   });
 }
 
-const STORIES = Object.freeze({
+const STORIES: Readonly<Record<string, SummarizerStory>> = Object.freeze({
   'tldr_short': createSummarizerStory({
     name: 'Summarizer TL;DR (Short)',
     createOptions: Object.freeze({
@@ -427,7 +474,7 @@ const DEFAULT_STORIES = Object.freeze([
 // Formats a metric for its result card row: latencies (`*Ms`) in whole
 // milliseconds, throughput (`*TokensPerSecond`) in t/sec, and ratios to two
 // decimals. Arrays show their average.
-function formatMetric(key, value) {
+function formatMetric(key: string, value: number | number[]): string {
   const shown = Array.isArray(value) ? average(value) : value;
   if (key.endsWith('Ms')) {
     return `${Math.round(shown)} ms`;
@@ -438,33 +485,40 @@ function formatMetric(key, value) {
   return shown.toFixed(2);
 }
 
-function createStoryCard(story, storyMetrics) {
+function createStoryCard(
+  story: SummarizerStory,
+  storyMetrics: SummarizerStoryMetrics
+): DocumentFragment {
   const template =
-    document.getElementById('summarizer-story-card-template');
-  const card = template.content.cloneNode(true);
-  card.querySelector('.story-name').textContent = story.name;
-  card.querySelector('.story-badge').textContent =
+    document.getElementById('summarizer-story-card-template') as HTMLTemplateElement;
+  const card = template.content.cloneNode(true) as DocumentFragment;
+  card.querySelector('.story-name')!.textContent = story.name;
+  card.querySelector('.story-badge')!.textContent =
     `${average(storyMetrics.warmTokensPerSecond).toFixed(2)} t/sec`;
-  for (const row of card.querySelectorAll('[data-metric]')) {
-    const value = storyMetrics[row.dataset.metric];
+  for (const row of card.querySelectorAll<HTMLElement>('[data-metric]')) {
+    const metricName = row.dataset.metric!;
+    const value = storyMetrics[metricName];
     if (value === undefined) {
       row.remove();
       continue;
     }
-    row.querySelector('.result-value').textContent =
-      formatMetric(row.dataset.metric, value);
+    row.querySelector('.result-value')!.textContent =
+      formatMetric(metricName, value);
   }
   return card;
 }
 
 // The gauge shows warm tokens per second, averaged over stories.
-function summarize(results) {
+function summarize(results: Record<string, SummarizerStoryMetrics>): Summary {
   const storyTps = Object.values(results).map(
     storyMetrics => average(storyMetrics.warmTokensPerSecond));
   return { value: average(storyTps).toFixed(2), label: 't/sec' };
 }
 
-export const API_CONFIG = Object.freeze({
+export const API_CONFIG = Object.freeze<ApiConfig<
+  SummarizerCreateOptions,
+  SummarizerStoryMetrics
+>>({
   name: 'summarizer',
   label: 'Summarizer',
   // OnDeviceModelService keeps model weights in memory until the 10s idle

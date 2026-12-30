@@ -77,9 +77,27 @@ def build_webai_compute_benchmark():
     sh(version_dir, ['npm', 'run', 'build'])
   print("Done building webai-compute-benchmark.")
 
+
+def build_chiaperf():
+  """Builds all versions of the chiaperf workload."""
+  print("Building chiaperf...")
+  chiaperf_workload_dir = WORKLOAD_ROOT / 'chiaperf'
+  for version_dir in chiaperf_workload_dir.glob("*"):
+    if not version_dir.is_dir():
+      continue
+
+    if not (version_dir / 'package.json').exists():
+      continue
+
+    sh(version_dir, ['npm', 'ci'])
+    sh(version_dir, ['npm', 'run', 'build'])
+  print("Done building chiaperf.")
+
+
 def main():
   """Checks for and builds workloads that require a build step."""
   build_webai_compute_benchmark()
+  build_chiaperf()
 
 if __name__ == '__main__':
   sys.exit(main())

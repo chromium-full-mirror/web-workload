@@ -1,5 +1,67 @@
-import { average, measureStreamingRun, runColdAndWarm } from '../runner.js';
-import { computeStreamingMetrics } from './streaming_metrics.js';
+import {
+  type ApiConfig,
+  type Story,
+  type Summary,
+  average,
+  measureStreamingRun,
+  runColdAndWarm,
+} from '../runner.js';
+import {
+  type StreamingMetrics,
+  computeStreamingMetrics,
+} from './streaming_metrics.js';
+
+type LanguageModelStoryDef = {
+  name: string;
+  createOptions: LanguageModelExtendedCreateOptions;
+  promptOptions?: LanguageModelPromptOptions;
+  recordAcceptanceRate?: boolean;
+} & (
+  | {
+      getPrompt: () => LanguageModelPrompt | Promise<LanguageModelPrompt>;
+      getTurns?: undefined;
+    }
+  | {
+      getTurns: () =>
+        | readonly LanguageModelPrompt[]
+        | Promise<readonly LanguageModelPrompt[]>;
+      getPrompt?: undefined;
+    }
+);
+
+interface LanguageModelIterationResult extends StreamingMetrics {
+  measureContextUsageTimeMs: number;
+}
+
+interface LanguageModelRunResult {
+  measureContextUsageTimeMs: number;
+  timeToFirstTokenMs: number;
+  totalTimeMs: number;
+  tokensPerSecond: number;
+  acceptanceRate: number;
+  responseText: string;
+  turnResults?: LanguageModelIterationResult[];
+}
+
+interface LanguageModelStoryMetrics {
+  sessionCreationTimeMs: number;
+  coldMeasureContextUsageTimeMs: number;
+  coldTimeToFirstTokenMs: number;
+  coldTotalPromptTimeMs: number;
+  coldTokensPerSecond: number;
+  warmMeasureContextUsageTimeMs: number[];
+  warmTimeToFirstTokenMs: number[];
+  warmTotalPromptTimeMs: number[];
+  warmTokensPerSecond: number[];
+  coldAcceptanceRate?: number;
+  warmAcceptanceRate?: number[];
+  [metricKey: string]: MetricValue;
+}
+
+type LanguageModelStory = Story<
+  LanguageModelExtendedCreateOptions,
+  LanguageModelStoryMetrics
+>;
 
 const EMOJI_PROMPT =
   `You are a Strict Analyst system. Your sole function is to execute sentiment analysis on product reviews with clinical precision. You must categorize the sentiment into exactly one of these five emoji markers: 😍 (Perfect), 🙂 (Very Good), 😐 (Good), 🙁 (Bad), or 😠 (Terrible).
@@ -57,92 +119,102 @@ const TOOL_CALLING_PROMPT =
 // Shared create options. Frozen so stories can hand the same object to
 // callers without copying it first. Object.freeze is shallow, which is
 // sufficient here: callers only read or spread the top level.
-const DEFAULT_CREATE_OPTIONS = Object.freeze({});
+const DEFAULT_CREATE_OPTIONS =
+  Object.freeze<LanguageModelCreateOptions>({});
 const MTP_CREATE_OPTIONS =
-  Object.freeze({ samplingMode: 'most-predictable' });
+  Object.freeze<LanguageModelCreateOptions>({
+    samplingMode: 'most-predictable',
+  });
 const IMAGE_INPUTS =
-  Object.freeze({ expectedInputs: [{ type: 'image' }] });
+  Object.freeze<LanguageModelCreateOptions>({
+    expectedInputs: [{ type: 'image' }],
+  });
 const AUDIO_INPUTS =
-  Object.freeze({ expectedInputs: [{ type: 'audio' }] });
-const TOOL_CALLING_CREATE_OPTIONS = Object.freeze({
-  temperature: 0,
-  topK: 1,
-  expectedOutputs: [{ type: 'text' }, { type: 'tool-call' }],
-  tools: [
-    {
-      name: 'get_weather',
-      description: 'Get the current weather for a given city.',
-      inputSchema: {
-        type: 'object',
-        properties: {
-          location: {
-            type: 'string',
-            description: 'The city and state, e.g. San Francisco, CA',
+  Object.freeze<LanguageModelCreateOptions>({
+    expectedInputs: [{ type: 'audio' }],
+  });
+const TOOL_CALLING_CREATE_OPTIONS =
+  Object.freeze<LanguageModelExtendedCreateOptions>({
+    temperature: 0,
+    topK: 1,
+    expectedOutputs: [{ type: 'text' }, { type: 'tool-call' }],
+    tools: [
+      {
+        name: 'get_weather',
+        description: 'Get the current weather for a given city.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            location: {
+              type: 'string',
+              description: 'The city and state, e.g. San Francisco, CA',
+            },
+            unit: {
+              type: 'string',
+              enum: ['celsius', 'fahrenheit'],
+            },
           },
-          unit: {
-            type: 'string',
-            enum: ['celsius', 'fahrenheit'],
-          },
+          required: ['location'],
         },
-        required: ['location'],
       },
-    },
-    {
-      name: 'get_stock_price',
-      description: 'Get the current stock price for a given ticker symbol.',
-      inputSchema: {
-        type: 'object',
-        properties: {
-          ticker: {
-            type: 'string',
-            description: 'The stock ticker symbol, e.g. GOOG',
+      {
+        name: 'get_stock_price',
+        description: 'Get the current stock price for a given ticker symbol.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            ticker: {
+              type: 'string',
+              description: 'The stock ticker symbol, e.g. GOOG',
+            },
           },
+          required: ['ticker'],
         },
-        required: ['ticker'],
       },
-    },
-  ],
-});
+    ],
+  });
 
 // Shared prompt options, passed to promptStreaming() the same way
 // `createOptions` is passed to LanguageModel.create().
-const DEFAULT_PROMPT_OPTIONS = Object.freeze({});
+const DEFAULT_PROMPT_OPTIONS =
+  Object.freeze<LanguageModelPromptOptions>({});
 // Constrained decoding (`responseConstraint`) for ARTICLE_SUMMARY_PROMPT.
-const CONSTRAINED_SUMMARY_PROMPT_OPTIONS = Object.freeze({
-  responseConstraint: {
-    type: 'object',
-    properties: {
-      title: {
-        type: 'string',
-        description: 'A concise and engaging title for the summary.',
+const CONSTRAINED_SUMMARY_PROMPT_OPTIONS =
+  Object.freeze<LanguageModelPromptOptions>({
+    responseConstraint: {
+      type: 'object',
+      properties: {
+        title: {
+          type: 'string',
+          description: 'A concise and engaging title for the summary.',
+        },
+        shortParagraph: {
+          type: 'string',
+          description:
+            'A short paragraph summarizing the main points of the article.',
+        },
+        bulletPoints: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'A list of 3-5 key takeaways from the article.',
+        },
+        rating: {
+          type: 'number',
+          minimum: 1,
+          maximum: 5,
+          description:
+            'A rating of the article\'s quality or usefulness from 1 to 5.',
+        },
       },
-      shortParagraph: {
-        type: 'string',
-        description:
-          'A short paragraph summarizing the main points of the article.',
-      },
-      bulletPoints: {
-        type: 'array',
-        items: { type: 'string' },
-        description: 'A list of 3-5 key takeaways from the article.',
-      },
-      rating: {
-        type: 'number',
-        minimum: 1,
-        maximum: 5,
-        description:
-          'A rating of the article\'s quality or usefulness from 1 to 5.',
-      },
+      required: ['title', 'shortParagraph', 'bulletPoints', 'rating'],
+      // Ensures the model does not add any other fields.
+      additionalProperties: false,
     },
-    required: ['title', 'shortParagraph', 'bulletPoints', 'rating'],
-    // Ensures the model does not add any other fields.
-    additionalProperties: false,
-  },
-});
+  });
 
 // `getPrompt` stays lazy because some prompts depend on assets that are
 // loaded after this table is defined.
-const STORIES = Object.freeze({
+const STORIES: Readonly<Record<string, LanguageModelStory>> = Object.freeze({
   'language_model': createLanguageModelStory({
     name: 'Language Model (Text)',
     createOptions: DEFAULT_CREATE_OPTIONS,
@@ -187,7 +259,7 @@ const STORIES = Object.freeze({
         { type: 'text', value: 'Describe the image.' },
         {
           type: 'image',
-          value: document.getElementById('input-image-apple'),
+          value: document.getElementById('input-image-apple') as HTMLImageElement,
         },
       ],
     }],
@@ -204,19 +276,19 @@ const STORIES = Object.freeze({
         },
         {
           type: 'image',
-          value: document.getElementById('input-image-apple'),
+          value: document.getElementById('input-image-apple') as HTMLImageElement,
         },
         {
           type: 'image',
-          value: document.getElementById('input-image-orange'),
+          value: document.getElementById('input-image-orange') as HTMLImageElement,
         },
         {
           type: 'image',
-          value: document.getElementById('input-image-cat'),
+          value: document.getElementById('input-image-cat') as HTMLImageElement,
         },
         {
           type: 'image',
-          value: document.getElementById('input-image-strawberry'),
+          value: document.getElementById('input-image-strawberry') as HTMLImageElement,
         },
       ],
     }],
@@ -245,7 +317,7 @@ const STORIES = Object.freeze({
           },
           {
             type: 'image',
-            value: document.getElementById('input-image-apple'),
+            value: document.getElementById('input-image-apple') as HTMLImageElement,
           },
         ],
       }],
@@ -258,7 +330,7 @@ const STORIES = Object.freeze({
           },
           {
             type: 'image',
-            value: document.getElementById('input-image-orange'),
+            value: document.getElementById('input-image-orange') as HTMLImageElement,
           },
         ],
       }],
@@ -271,7 +343,7 @@ const STORIES = Object.freeze({
           },
           {
             type: 'image',
-            value: document.getElementById('input-image-cat'),
+            value: document.getElementById('input-image-cat') as HTMLImageElement,
           },
         ],
       }],
@@ -284,7 +356,7 @@ const STORIES = Object.freeze({
           },
           {
             type: 'image',
-            value: document.getElementById('input-image-strawberry'),
+            value: document.getElementById('input-image-strawberry') as HTMLImageElement,
           },
         ],
       }],
@@ -293,11 +365,12 @@ const STORIES = Object.freeze({
   }),
 });
 
-let cachedAudioBuffer;
+let cachedAudioBuffer: AudioBuffer | undefined;
 
-async function getAudioBuffer() {
+async function getAudioBuffer(): Promise<AudioBuffer> {
   if (!cachedAudioBuffer) {
-    const audioEl = document.getElementById('input-audio-dream');
+    const audioEl =
+      document.getElementById('input-audio-dream') as HTMLAudioElement;
     const arrayBuffer = await (await fetch(audioEl.src)).arrayBuffer();
     const audioCtx = new AudioContext();
     try {
@@ -315,15 +388,21 @@ async function getAudioBuffer() {
 // text instead, minus the fixed per-measurement overhead. The +1 matches the
 // end-of-turn token included by the contextUsage-based count below, so
 // constrained and unconstrained stories are counted the same way.
-async function countResponseTokens(session, responseText) {
+async function countResponseTokens(
+  session: LanguageModel,
+  responseText: string
+): Promise<number> {
   const withText = await session.measureContextUsage(responseText);
   const overhead = await session.measureContextUsage('');
   return Math.max(0, withText - overhead + 1);
 }
 
-async function countChunkTokens(session, chunk) {
+async function countChunkTokens(
+  session: LanguageModel,
+  chunk: LanguageModelStreamChunk
+): Promise<number> {
   if (!chunk) return 0;
-  const input = typeof chunk === 'string' ?
+  const input: LanguageModelExtendedPrompt = typeof chunk === 'string' ?
     chunk :
     [{ role: 'assistant', content: [chunk] }];
   const withChunk = await session.measureContextUsage(input);
@@ -331,13 +410,17 @@ async function countChunkTokens(session, chunk) {
   return Math.max(0, withChunk - overhead);
 }
 
-async function runLanguageModelIteration(storyDef, session, promptContent) {
+async function runLanguageModelIteration(
+  storyDef: LanguageModelStoryDef,
+  session: LanguageModel,
+  promptContent: LanguageModelPrompt
+): Promise<LanguageModelIterationResult> {
   const promptOptions = storyDef.promptOptions ?? DEFAULT_PROMPT_OPTIONS;
   const initialUsage = session.contextUsage;
   const measureStart = performance.now();
   const inputTokens = await session.measureContextUsage(promptContent);
   const measureContextUsageTimeMs = performance.now() - measureStart;
-  const streamRes = await measureStreamingRun(
+  const streamRes = await measureStreamingRun<LanguageModelStreamChunk>(
     () => session.promptStreaming(promptContent, promptOptions));
   const tokens = promptOptions.responseConstraint ?
     await countResponseTokens(session, streamRes.responseText) :
@@ -355,8 +438,12 @@ async function runLanguageModelIteration(storyDef, session, promptContent) {
   };
 }
 
-async function runLanguageModelTurns(storyDef, session, turns) {
-  const turnResults = [];
+async function runLanguageModelTurns(
+  storyDef: LanguageModelStoryDef,
+  session: LanguageModel,
+  turns: readonly LanguageModelPrompt[]
+): Promise<LanguageModelRunResult> {
+  const turnResults: LanguageModelIterationResult[] = [];
   for (const turnPrompt of turns) {
     turnResults.push(
       await runLanguageModelIteration(storyDef, session, turnPrompt));
@@ -390,18 +477,22 @@ async function runLanguageModelTurns(storyDef, session, turns) {
   };
 }
 
-function createLanguageModelStory(storyDef) {
+function createLanguageModelStory(
+  storyDef: LanguageModelStoryDef
+): LanguageModelStory {
   return Object.freeze({
     name: storyDef.name,
     createOptions: storyDef.createOptions,
-    run: async () => {
+    run: async (): Promise<LanguageModelStoryMetrics> => {
       const turns = storyDef.getTurns ? await storyDef.getTurns() : null;
-      const promptContent = turns ? null : await storyDef.getPrompt();
+      const promptContent = storyDef.getTurns ? null : await storyDef.getPrompt();
       const { sessionCreationTimeMs, coldResult, warmResults } =
         await runColdAndWarm({
           storyName: storyDef.name,
-          createSession: () => LanguageModel.create(storyDef.createOptions),
-          runIteration: (session, isCold) => {
+          createSession: () =>
+            LanguageModel.create(
+              storyDef.createOptions as LanguageModelCreateOptions),
+          runIteration: (session, isCold): Promise<LanguageModelRunResult> => {
             if (turns) {
               // Only Turn 1 executes with cold model weights, so run Turn 1
               // alone on the cold session rather than diluting cold* metrics
@@ -410,11 +501,11 @@ function createLanguageModelStory(storyDef) {
                 runLanguageModelIteration(storyDef, session, turns[0]) :
                 runLanguageModelTurns(storyDef, session, turns);
             }
-            return runLanguageModelIteration(storyDef, session, promptContent);
+            return runLanguageModelIteration(storyDef, session, promptContent!);
           },
         });
 
-      const metrics = {
+      const metrics: LanguageModelStoryMetrics = {
         sessionCreationTimeMs,
         coldMeasureContextUsageTimeMs: coldResult.measureContextUsageTimeMs,
         coldTimeToFirstTokenMs: coldResult.timeToFirstTokenMs,
@@ -431,11 +522,11 @@ function createLanguageModelStory(storyDef) {
           const turnNum = turnIdx + 1;
           metrics[`warmTurn${turnNum}MeasureContextUsageTimeMs`] =
             warmResults.map(
-              r => r.turnResults[turnIdx].measureContextUsageTimeMs);
+              r => r.turnResults![turnIdx].measureContextUsageTimeMs);
           metrics[`warmTurn${turnNum}TimeToFirstTokenMs`] =
-            warmResults.map(r => r.turnResults[turnIdx].timeToFirstTokenMs);
+            warmResults.map(r => r.turnResults![turnIdx].timeToFirstTokenMs);
           metrics[`warmTurn${turnNum}TotalPromptTimeMs`] =
-            warmResults.map(r => r.turnResults[turnIdx].totalTimeMs);
+            warmResults.map(r => r.turnResults![turnIdx].totalTimeMs);
         });
       }
       if (storyDef.recordAcceptanceRate) {
@@ -447,43 +538,51 @@ function createLanguageModelStory(storyDef) {
   });
 }
 
-function createStoryCard(story, storyMetrics) {
+function createStoryCard(
+  story: LanguageModelStory,
+  storyMetrics: LanguageModelStoryMetrics
+): DocumentFragment {
   const template =
-    document.getElementById('language-model-story-card-template');
-  const card = template.content.cloneNode(true);
+    document.getElementById('language-model-story-card-template') as HTMLTemplateElement;
+  const card = template.content.cloneNode(true) as DocumentFragment;
   const avgWarmTtft = average(storyMetrics.warmTimeToFirstTokenMs);
   const avgWarmTotal = average(storyMetrics.warmTotalPromptTimeMs);
   const avgWarmTps = average(storyMetrics.warmTokensPerSecond);
 
-  card.querySelector('.story-name').textContent = story.name;
-  card.querySelector('.story-badge').textContent =
+  card.querySelector('.story-name')!.textContent = story.name;
+  card.querySelector('.story-badge')!.textContent =
     `${avgWarmTps.toFixed(2)} t/sec`;
-  card.querySelector('.metric-session').textContent =
+  card.querySelector('.metric-session')!.textContent =
     `${Math.round(storyMetrics.sessionCreationTimeMs)} ms`;
-  card.querySelector('.metric-ttft-cold').textContent =
+  card.querySelector('.metric-ttft-cold')!.textContent =
     `${Math.round(storyMetrics.coldTimeToFirstTokenMs)} ms`;
-  card.querySelector('.metric-ttft-warm').textContent =
+  card.querySelector('.metric-ttft-warm')!.textContent =
     `${Math.round(avgWarmTtft)} ms`;
-  card.querySelector('.metric-total-cold').textContent =
+  card.querySelector('.metric-total-cold')!.textContent =
     `${Math.round(storyMetrics.coldTotalPromptTimeMs)} ms`;
-  card.querySelector('.metric-total-warm').textContent =
+  card.querySelector('.metric-total-warm')!.textContent =
     `${Math.round(avgWarmTotal)} ms`;
-  card.querySelector('.metric-tps-warm').textContent =
+  card.querySelector('.metric-tps-warm')!.textContent =
     `${avgWarmTps.toFixed(2)} t/sec`;
-  card.querySelector('.metric-sampling-mode').textContent =
+  card.querySelector('.metric-sampling-mode')!.textContent =
     story.createOptions?.samplingMode ?? 'default';
 
   return card;
 }
 
 // The gauge shows warm tokens per second, averaged over stories.
-function summarize(results) {
+function summarize(
+  results: Record<string, LanguageModelStoryMetrics>
+): Summary {
   const storyTps = Object.values(results).map(
     storyMetrics => average(storyMetrics.warmTokensPerSecond));
   return { value: average(storyTps).toFixed(2), label: 't/sec' };
 }
 
-export const API_CONFIG = Object.freeze({
+export const API_CONFIG = Object.freeze<ApiConfig<
+  LanguageModelExtendedCreateOptions,
+  LanguageModelStoryMetrics
+>>({
   name: 'language_model',
   label: 'LanguageModel',
   // OnDeviceModelService keeps model weights in memory until the 10s idle
@@ -494,8 +593,10 @@ export const API_CONFIG = Object.freeze({
   defaultStories: Object.freeze(['language_model']),
   stories: STORIES,
   isSupported: () => typeof LanguageModel !== 'undefined',
-  availability: (options) => LanguageModel.availability(options),
-  createSession: (options) => LanguageModel.create(options),
+  availability: (options) =>
+    LanguageModel.availability(options as LanguageModelCreateCoreOptions),
+  createSession: (options) =>
+    LanguageModel.create(options as LanguageModelCreateOptions),
   createStoryCard,
   summarize,
 });

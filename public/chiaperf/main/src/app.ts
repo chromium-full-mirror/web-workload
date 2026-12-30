@@ -3,24 +3,48 @@ import { API_CONFIG as LANGUAGE_MODEL_API } from './apis/language_model.js';
 import { API_CONFIG as LANGUAGE_MODEL_QUALITY_API }
   from './apis/language_model_quality.js';
 import { API_CONFIG as SUMMARIZER_API } from './apis/summarizer.js';
-import { offloadModel, setProgress, updateUI } from './runner.js';
+import {
+  type ApiConfig,
+  type Story,
+  type Summary,
+  offloadModel,
+  setProgress,
+  updateUI,
+} from './runner.js';
 
-const startBtn = document.getElementById('start-button');
-const resultsPanel = document.getElementById('results-panel');
-const resDownload = document.getElementById('res-download');
-const storyResults = document.getElementById('story-results');
+interface StoryEntry {
+  apiConfig: ApiConfig;
+  storyKey: string;
+  story: Story;
+}
+
+interface ExecutedStoryEntry extends StoryEntry {
+  storyMetrics: object;
+}
+
+interface DownloadResult {
+  downloadTimeMs: number;
+  downloaded: boolean;
+  offloaded: boolean;
+}
+
+const startBtn =
+  document.getElementById('start-button') as HTMLButtonElement;
+const resultsPanel = document.getElementById('results-panel')!;
+const resDownload = document.getElementById('res-download')!;
+const storyResults = document.getElementById('story-results')!;
 
 startBtn.disabled = true;
 
 const DEFAULT_API_NAME = 'language_model';
-const API_CONFIGS = Object.freeze([
+const API_CONFIGS: readonly ApiConfig[] = Object.freeze([
   LANGUAGE_MODEL_API,
   LANGUAGE_MODEL_QUALITY_API,
   DECISION_MODEL_API,
   SUMMARIZER_API,
 ]);
 
-function getApiConfig(apiName) {
+function getApiConfig(apiName: string): ApiConfig {
   const apiConfig = API_CONFIGS.find(config => config.name === apiName);
   if (!apiConfig) {
     throw new Error(`Unknown API name: ${apiName}`);
@@ -28,11 +52,11 @@ function getApiConfig(apiName) {
   return apiConfig;
 }
 
-function parseCsv(param) {
+function parseCsv(param: string): string[] {
   return param.split(',').map(item => item.trim()).filter(Boolean);
 }
 
-function getStoryEntries() {
+function getStoryEntries(): StoryEntry[] {
   const urlParams = new URLSearchParams(window.location.search);
   const apiParam = urlParams.get('api')?.trim();
   const storiesParam = urlParams.get('stories')?.trim();
@@ -53,7 +77,7 @@ function getStoryEntries() {
     // flattenResults() emits "<storyKey>.<metricKey>" without an API prefix:
     // dedupe repeats of the same (api, storyKey), but reject cross-API
     // collisions that would silently overwrite metrics.
-    const entriesByKey = new Map();
+    const entriesByKey = new Map<string, StoryEntry>();
     for (const specifier of parseCsv(storiesParam)) {
       const parts = specifier.split(':');
       if (parts.length !== 2 || !parts[0] || !parts[1]) {
@@ -89,7 +113,7 @@ function getStoryEntries() {
   const storyKeys = storiesParam ?
     Array.from(new Set(parseCsv(storiesParam))) :
     apiConfig.defaultStories;
-  const entries = [];
+  const entries: StoryEntry[] = [];
   for (const storyKey of storyKeys) {
     if (!Object.hasOwn(apiConfig.stories, storyKey)) {
       console.warn(`Skipping invalid story key: ${storyKey}`);
@@ -104,7 +128,7 @@ function getStoryEntries() {
   return entries;
 }
 
-function summarizeResults(executedEntries) {
+function summarizeResults(executedEntries: ExecutedStoryEntry[]): Summary {
   const entriesByApi = Map.groupBy(executedEntries, e => e.apiConfig);
   if (entriesByApi.size === 1) {
     const [[apiConfig, apiEntries]] = entriesByApi.entries();
@@ -115,7 +139,7 @@ function summarizeResults(executedEntries) {
   return { value: String(executedEntries.length), label: 'stories' };
 }
 
-async function runStory(story) {
+async function runStory(story: Story): Promise<object> {
   console.log(`Running story: ${story.name}`);
   updateUI('running', `Initializing ${story.name}...`, '--', 'Loading');
   setProgress(0);
@@ -128,8 +152,8 @@ async function runStory(story) {
   }
 }
 
-function flattenResults(results) {
-  const flattened = {};
+function flattenResults(results: Record<string, object>): FlattenedMetrics {
+  const flattened: FlattenedMetrics = {};
   for (const [storyKey, storyMetrics] of Object.entries(results)) {
     if (storyKey.includes('.')) {
       throw new Error(
@@ -140,13 +164,13 @@ function flattenResults(results) {
         throw new Error(
           `metricKey "${metricKey}" cannot contain delimiter "."`);
       }
-      flattened[`${storyKey}.${metricKey}`] = val;
+      flattened[`${storyKey}.${metricKey}`] = val as MetricValue;
     }
   }
   return flattened;
 }
 
-const USABLE_AVAILABILITIES = Object.freeze([
+const USABLE_AVAILABILITIES: readonly Availability[] = Object.freeze([
   'available',
   'downloadable',
   'downloading',
@@ -154,7 +178,10 @@ const USABLE_AVAILABILITIES = Object.freeze([
 
 // TODO(https://crbug.com/549798622): We should rename this and the
 // associated metrics since they also include session creation.
-async function downloadModel(apiConfig, initialOptions) {
+async function downloadModel(
+  apiConfig: ApiConfig,
+  initialOptions: object
+): Promise<DownloadResult> {
   const availability = await apiConfig.availability(initialOptions);
   if (!USABLE_AVAILABILITIES.includes(availability)) {
     throw new Error(
@@ -169,7 +196,7 @@ async function downloadModel(apiConfig, initialOptions) {
   updateUI('running', 'Downloading model...', '--', 'Loading');
   setProgress(0);
 
-  const monitor = (m) => {
+  const monitor: CreateMonitorCallback = (m) => {
     m.addEventListener('downloadprogress', (e) => {
       const pct = Math.round((e.loaded / e.total) * 100);
       setProgress(pct);
@@ -195,11 +222,14 @@ async function downloadModel(apiConfig, initialOptions) {
   };
 }
 
-async function selectDownloadStory(apiConfig, apiEntries) {
+async function selectDownloadStory(
+  apiConfig: ApiConfig,
+  apiEntries: readonly StoryEntry[]
+): Promise<Story> {
   // Prefer the first supported story for initial model download/warmup so
   // story ordering does not cause an unsupported story (e.g. teaser_context
   // under ?preference=speed) to fail before the per-story skip loop.
-  let firstStatus = null;
+  let firstStatus: Availability | null = null;
   for (const { story } of apiEntries) {
     const status = await apiConfig.availability(story.createOptions);
     if (firstStatus === null) {
@@ -213,9 +243,11 @@ async function selectDownloadStory(apiConfig, apiEntries) {
     `${apiConfig.label} model not available (status: ${firstStatus})`);
 }
 
-async function preflightDownloadStories(storyEntries) {
+async function preflightDownloadStories(
+  storyEntries: readonly StoryEntry[]
+): Promise<Map<string, Story>> {
   const entriesByApi = Map.groupBy(storyEntries, e => e.apiConfig);
-  const downloadStories = new Map();
+  const downloadStories = new Map<string, Story>();
   for (const [apiConfig, apiEntries] of entriesByApi.entries()) {
     downloadStories.set(
       apiConfig.name, await selectDownloadStory(apiConfig, apiEntries));
@@ -223,7 +255,10 @@ async function preflightDownloadStories(storyEntries) {
   return downloadStories;
 }
 
-async function runAITest(apiConfigs, storyEntries) {
+async function runAITest(
+  apiConfigs: readonly ApiConfig[],
+  storyEntries: readonly StoryEntry[]
+): Promise<FlattenedMetrics> {
   startBtn.disabled = true;
   window.testStatus = 'running';
   resultsPanel.classList.remove('visible');
@@ -246,15 +281,15 @@ async function runAITest(apiConfigs, storyEntries) {
     // unavailable later API fails fast without wasting earlier runs/offloads.
     const downloadStories = await preflightDownloadStories(storyEntries);
 
-    const results = {};
-    const executedEntries = [];
-    const downloadTimesByApi = new Map();
+    const results: Record<string, object> = {};
+    const executedEntries: ExecutedStoryEntry[] = [];
+    const downloadTimesByApi = new Map<string, number>();
     let needsOffloadBeforeNext = false;
 
     for (const entry of storyEntries) {
       const { apiConfig, storyKey, story } = entry;
       if (!downloadTimesByApi.has(apiConfig.name)) {
-        const downloadStory = downloadStories.get(apiConfig.name);
+        const downloadStory = downloadStories.get(apiConfig.name)!;
         const downloadRes =
           await downloadModel(apiConfig, downloadStory.createOptions);
         downloadTimesByApi.set(apiConfig.name, downloadRes.downloadTimeMs);
@@ -320,25 +355,27 @@ async function runAITest(apiConfigs, storyEntries) {
   } catch (e) {
     window.testStatus = 'failed';
     setProgress(0);
-    updateUI('failed', 'Failed: ' + e.message, 'ERR', 'Error');
+    const message = e instanceof Error ? e.message : String(e);
+    updateUI('failed', 'Failed: ' + message, 'ERR', 'Error');
     throw e;
   }
 }
 
-function init() {
-  let storyEntries;
+function init(): void {
+  let storyEntries: StoryEntry[];
   try {
     storyEntries = getStoryEntries();
   } catch (e) {
     console.error('Failed to load benchmark configuration:', e);
     window.testStatus = 'failed';
-    updateUI('failed', 'Failed: ' + e.message, 'ERR', 'Error');
+    const message = e instanceof Error ? e.message : String(e);
+    updateUI('failed', 'Failed: ' + message, 'ERR', 'Error');
     return;
   }
 
   const apiConfigs = Array.from(new Set(storyEntries.map(e => e.apiConfig)));
   const labels = apiConfigs.map(c => c.label).join(' + ');
-  document.getElementById('subtitle').textContent =
+  document.getElementById('subtitle')!.textContent =
     labels ? `${labels} E2E Performance` : 'E2E Performance';
   window.testStatus = 'waiting';
   updateUI('waiting', 'Ready', '--', 'Ready');

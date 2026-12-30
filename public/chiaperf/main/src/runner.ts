@@ -1,3 +1,61 @@
+export interface Summary {
+  value: string;
+  label: string;
+}
+
+export interface Story<
+  TOptions extends object = object,
+  TMetrics extends object = object,
+> {
+  readonly name: string;
+  readonly createOptions: TOptions;
+  run(): Promise<TMetrics>;
+}
+
+export interface ApiConfig<
+  TOptions extends object = object,
+  TMetrics extends object = object,
+  TStory extends Story<TOptions, TMetrics> = Story<TOptions, TMetrics>,
+> {
+  readonly name: string;
+  readonly label: string;
+  readonly needsOffload: boolean;
+  readonly defaultStories: readonly string[];
+  readonly stories: Readonly<Record<string, TStory>>;
+  isSupported(): boolean;
+  availability(options: TOptions): Promise<Availability>;
+  createSession(
+    options: TOptions & { monitor?: CreateMonitorCallback }
+  ): Promise<DestroyableModel>;
+  createStoryCard(story: TStory, storyMetrics: TMetrics): Node;
+  summarize(results: Record<string, TMetrics>): Summary;
+}
+
+export interface StreamingRunResult<TChunk extends LanguageModelStreamChunk> {
+  timeToFirstTokenMs: number;
+  totalTimeMs: number;
+  durationSec: number;
+  chunkCount: number;
+  firstChunk: TChunk;
+  responseText: string;
+}
+
+interface ColdAndWarmOptions<
+  TSession extends DestroyableModel,
+  TResult extends { responseText: string },
+> {
+  storyName: string;
+  createSession: () => Promise<TSession>;
+  runIteration: (session: TSession, isCold: boolean) => Promise<TResult>;
+}
+
+interface ColdAndWarmResult<TResult> {
+  sessionCreationTimeMs: number;
+  warmSessionCreationTimeMs: number[];
+  coldResult: TResult;
+  warmResults: TResult[];
+}
+
 const gaugeFill = document.getElementById('gauge-fill');
 const gaugeValue = document.getElementById('gauge-value');
 const gaugeLabel = document.getElementById('gauge-label');
@@ -9,12 +67,17 @@ const CIRCUMFERENCE = 2 * Math.PI * R;
 
 const WARM_RUNS = 5;
 
-export function setProgress(percent) {
+export function setProgress(percent: number): void {
   const offset = CIRCUMFERENCE - (percent / 100) * CIRCUMFERENCE;
-  if (gaugeFill) gaugeFill.style.strokeDashoffset = offset;
+  if (gaugeFill) gaugeFill.style.strokeDashoffset = String(offset);
 }
 
-export function updateUI(state, message, val, label) {
+export function updateUI(
+  state: TestStatus,
+  message: string,
+  val: string,
+  label: string
+): void {
   if (statusText) {
     statusText.className = 'status-text ' + state;
     statusText.textContent = message;
@@ -26,16 +89,18 @@ export function updateUI(state, message, val, label) {
   }
 }
 
-export function average(arr) {
+export function average(arr: readonly number[]): number {
   if (!arr || arr.length === 0) return 0;
   return arr.reduce((a, b) => a + b, 0) / arr.length;
 }
 
-export async function measureStreamingRun(startStream) {
+export async function measureStreamingRun<
+  TChunk extends LanguageModelStreamChunk,
+>(startStream: () => AsyncIterable<TChunk>): Promise<StreamingRunResult<TChunk>> {
   const startTime = performance.now();
   const stream = startStream();
-  let firstChunk;
-  let firstChunkTime;
+  let firstChunk!: TChunk;
+  let firstChunkTime: number | undefined;
   let timeToFirstTokenMs = 0;
   let responseText = '';
   let chunkCount = 0;
@@ -88,24 +153,27 @@ export async function measureStreamingRun(startStream) {
 
 // Sleep 12s (exceeding Chrome's 10s idle timeout) so the on-device model is
 // offloaded before the next cold measurement.
-export async function offloadModel() {
+export async function offloadModel(): Promise<void> {
   console.log('Sleeping 12s to allow model offloading...');
   updateUI('running', 'Waiting for model offload (12s)...', '--', 'Waiting');
   await new Promise(resolve => setTimeout(resolve, 12000));
 }
 
-export async function runColdAndWarm({
+export async function runColdAndWarm<
+  TSession extends DestroyableModel,
+  TResult extends { responseText: string },
+>({
   storyName,
   createSession,
   runIteration,
-}) {
+}: ColdAndWarmOptions<TSession, TResult>): Promise<ColdAndWarmResult<TResult>> {
   const startCreate = performance.now();
   const session = await createSession();
   const endCreate = performance.now();
   setProgress(100);
 
   const sessionCreationTimeMs = endCreate - startCreate;
-  let coldResult;
+  let coldResult: TResult;
   try {
     updateUI('running', 'Executing cold prompt...', '--', 'Running');
     coldResult = await runIteration(session, /* isCold= */ true);
@@ -115,8 +183,8 @@ export async function runColdAndWarm({
     session.destroy();
   }
 
-  const warmSessionCreationTimeMs = [];
-  const warmResults = [];
+  const warmSessionCreationTimeMs: number[] = [];
+  const warmResults: TResult[] = [];
   for (let i = 0; i < WARM_RUNS; i++) {
     updateUI(
       'running', `Executing warm prompt ${i + 1}/${WARM_RUNS}...`, '--',

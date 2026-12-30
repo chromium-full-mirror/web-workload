@@ -1,16 +1,40 @@
 // Shared streaming throughput and MTP acceptance-rate metrics for APIs that
 // measure streamed output via measureStreamingRun().
 
+import type { StreamingRunResult } from '../runner.js';
+
 // Drafter lookahead for speculative decoding (MTP): the number of tokens the
 // drafter proposes per verification step. Must match Chrome's drafter config.
 export const MTP_GAMMA = 4;
 
-export async function computeStreamingMetrics({
+interface ComputeStreamingMetricsOptions<
+  TChunk extends LanguageModelStreamChunk,
+> {
+  streamRes: StreamingRunResult<TChunk>;
+  tokens: number;
+  recordAcceptanceRate?: boolean;
+  countFirstChunkTokens: (chunk: TChunk) => Promise<number>;
+}
+
+export interface StreamingMetrics {
+  timeToFirstTokenMs: number;
+  totalTimeMs: number;
+  decodeTokens: number;
+  decodeDurationSec: number;
+  chunkCount: number;
+  tokensPerSecond: number;
+  acceptanceRate: number;
+  responseText: string;
+}
+
+export async function computeStreamingMetrics<
+  TChunk extends LanguageModelStreamChunk,
+>({
   streamRes,
   tokens,
   recordAcceptanceRate,
   countFirstChunkTokens,
-}) {
+}: ComputeStreamingMetricsOptions<TChunk>): Promise<StreamingMetrics> {
   // Speculative decoding (MTP) acceptance rate.
   // Accounts for partial final chunk cut off by EOS using expected value:
   // A = (tokens - chunkCount) / (chunkCount - 0.5)

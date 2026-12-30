@@ -8,7 +8,11 @@
         "**/*.dll",
         "**/*.exe",
         "**/*.bat",
-        "**/*.sh"
+        "**/*.sh",
+        "chiaperf/*/node_modules/**",
+        "chiaperf/*/src/**",
+        "chiaperf/*/package*.json",
+        "chiaperf/*/tsconfig.json"
       ],
       "redirects": [
         {
@@ -65,7 +69,11 @@
         "**/*.dll",
         "**/*.exe",
         "**/*.bat",
-        "**/*.sh"
+        "**/*.sh",
+        "chiaperf/*/node_modules/**",
+        "chiaperf/*/src/**",
+        "chiaperf/*/package*.json",
+        "chiaperf/*/tsconfig.json"
       ],
       "headers": [
         {
@@ -99,7 +107,11 @@
         "**/*.dll",
         "**/*.exe",
         "**/*.bat",
-        "**/*.sh"
+        "**/*.sh",
+        "chiaperf/*/node_modules/**",
+        "chiaperf/*/src/**",
+        "chiaperf/*/package*.json",
+        "chiaperf/*/tsconfig.json"
       ],
       "headers": [
         {
@@ -133,7 +145,11 @@
         "**/*.dll",
         "**/*.exe",
         "**/*.bat",
-        "**/*.sh"
+        "**/*.sh",
+        "chiaperf/*/node_modules/**",
+        "chiaperf/*/src/**",
+        "chiaperf/*/package*.json",
+        "chiaperf/*/tsconfig.json"
       ],
       "headers": [
         {
@@ -167,7 +183,11 @@
         "**/*.dll",
         "**/*.exe",
         "**/*.bat",
-        "**/*.sh"
+        "**/*.sh",
+        "chiaperf/*/node_modules/**",
+        "chiaperf/*/src/**",
+        "chiaperf/*/package*.json",
+        "chiaperf/*/tsconfig.json"
       ],
       "headers": [
         {
@@ -201,7 +221,11 @@
         "**/*.dll",
         "**/*.exe",
         "**/*.bat",
-        "**/*.sh"
+        "**/*.sh",
+        "chiaperf/*/node_modules/**",
+        "chiaperf/*/src/**",
+        "chiaperf/*/package*.json",
+        "chiaperf/*/tsconfig.json"
       ],
       "headers": [
         {
@@ -235,7 +259,11 @@
         "**/*.dll",
         "**/*.exe",
         "**/*.bat",
-        "**/*.sh"
+        "**/*.sh",
+        "chiaperf/*/node_modules/**",
+        "chiaperf/*/src/**",
+        "chiaperf/*/package*.json",
+        "chiaperf/*/tsconfig.json"
       ],
       "headers": [
         {
@@ -269,7 +297,11 @@
         "**/*.dll",
         "**/*.exe",
         "**/*.bat",
-        "**/*.sh"
+        "**/*.sh",
+        "chiaperf/*/node_modules/**",
+        "chiaperf/*/src/**",
+        "chiaperf/*/package*.json",
+        "chiaperf/*/tsconfig.json"
       ],
       "headers": [
         {
@@ -303,7 +335,11 @@
         "**/*.dll",
         "**/*.exe",
         "**/*.bat",
-        "**/*.sh"
+        "**/*.sh",
+        "chiaperf/*/node_modules/**",
+        "chiaperf/*/src/**",
+        "chiaperf/*/package*.json",
+        "chiaperf/*/tsconfig.json"
       ],
       "headers": [
         {
@@ -337,7 +373,11 @@
         "**/*.dll",
         "**/*.exe",
         "**/*.bat",
-        "**/*.sh"
+        "**/*.sh",
+        "chiaperf/*/node_modules/**",
+        "chiaperf/*/src/**",
+        "chiaperf/*/package*.json",
+        "chiaperf/*/tsconfig.json"
       ],
       "headers": [
         {
@@ -371,7 +411,11 @@
         "**/*.dll",
         "**/*.exe",
         "**/*.bat",
-        "**/*.sh"
+        "**/*.sh",
+        "chiaperf/*/node_modules/**",
+        "chiaperf/*/src/**",
+        "chiaperf/*/package*.json",
+        "chiaperf/*/tsconfig.json"
       ],
       "headers": [
         {
@@ -405,7 +449,11 @@
         "**/*.dll",
         "**/*.exe",
         "**/*.bat",
-        "**/*.sh"
+        "**/*.sh",
+        "chiaperf/*/node_modules/**",
+        "chiaperf/*/src/**",
+        "chiaperf/*/package*.json",
+        "chiaperf/*/tsconfig.json"
       ],
       "headers": [
         {
@@ -439,7 +487,11 @@
         "**/*.dll",
         "**/*.exe",
         "**/*.bat",
-        "**/*.sh"
+        "**/*.sh",
+        "chiaperf/*/node_modules/**",
+        "chiaperf/*/src/**",
+        "chiaperf/*/package*.json",
+        "chiaperf/*/tsconfig.json"
       ],
       "headers": [
         {
@@ -473,7 +525,11 @@
         "**/*.dll",
         "**/*.exe",
         "**/*.bat",
-        "**/*.sh"
+        "**/*.sh",
+        "chiaperf/*/node_modules/**",
+        "chiaperf/*/src/**",
+        "chiaperf/*/package*.json",
+        "chiaperf/*/tsconfig.json"
       ],
       "headers": [
         {
@@ -507,7 +563,11 @@
         "**/*.dll",
         "**/*.exe",
         "**/*.bat",
-        "**/*.sh"
+        "**/*.sh",
+        "chiaperf/*/node_modules/**",
+        "chiaperf/*/src/**",
+        "chiaperf/*/package*.json",
+        "chiaperf/*/tsconfig.json"
       ],
       "headers": [
         {
@@ -541,7 +601,11 @@
         "**/*.dll",
         "**/*.exe",
         "**/*.bat",
-        "**/*.sh"
+        "**/*.sh",
+        "chiaperf/*/node_modules/**",
+        "chiaperf/*/src/**",
+        "chiaperf/*/package*.json",
+        "chiaperf/*/tsconfig.json"
       ],
       "headers": [
         {
@@ -575,7 +639,11 @@
         "**/*.dll",
         "**/*.exe",
         "**/*.bat",
-        "**/*.sh"
+        "**/*.sh",
+        "chiaperf/*/node_modules/**",
+        "chiaperf/*/src/**",
+        "chiaperf/*/package*.json",
+        "chiaperf/*/tsconfig.json"
       ],
       "headers": [
         {
@@ -609,7 +677,11 @@
         "**/*.dll",
         "**/*.exe",
         "**/*.bat",
-        "**/*.sh"
+        "**/*.sh",
+        "chiaperf/*/node_modules/**",
+        "chiaperf/*/src/**",
+        "chiaperf/*/package*.json",
+        "chiaperf/*/tsconfig.json"
       ],
       "headers": [
         {
@@ -643,7 +715,11 @@
         "**/*.dll",
         "**/*.exe",
         "**/*.bat",
-        "**/*.sh"
+        "**/*.sh",
+        "chiaperf/*/node_modules/**",
+        "chiaperf/*/src/**",
+        "chiaperf/*/package*.json",
+        "chiaperf/*/tsconfig.json"
       ],
       "headers": [
         {
@@ -677,7 +753,11 @@
         "**/*.dll",
         "**/*.exe",
         "**/*.bat",
-        "**/*.sh"
+        "**/*.sh",
+        "chiaperf/*/node_modules/**",
+        "chiaperf/*/src/**",
+        "chiaperf/*/package*.json",
+        "chiaperf/*/tsconfig.json"
       ],
       "headers": [
         {
@@ -711,7 +791,11 @@
         "**/*.dll",
         "**/*.exe",
         "**/*.bat",
-        "**/*.sh"
+        "**/*.sh",
+        "chiaperf/*/node_modules/**",
+        "chiaperf/*/src/**",
+        "chiaperf/*/package*.json",
+        "chiaperf/*/tsconfig.json"
       ],
       "headers": [
         {
@@ -745,7 +829,11 @@
         "**/*.dll",
         "**/*.exe",
         "**/*.bat",
-        "**/*.sh"
+        "**/*.sh",
+        "chiaperf/*/node_modules/**",
+        "chiaperf/*/src/**",
+        "chiaperf/*/package*.json",
+        "chiaperf/*/tsconfig.json"
       ],
       "headers": [
         {
@@ -779,7 +867,11 @@
         "**/*.dll",
         "**/*.exe",
         "**/*.bat",
-        "**/*.sh"
+        "**/*.sh",
+        "chiaperf/*/node_modules/**",
+        "chiaperf/*/src/**",
+        "chiaperf/*/package*.json",
+        "chiaperf/*/tsconfig.json"
       ],
       "headers": [
         {
@@ -813,7 +905,11 @@
         "**/*.dll",
         "**/*.exe",
         "**/*.bat",
-        "**/*.sh"
+        "**/*.sh",
+        "chiaperf/*/node_modules/**",
+        "chiaperf/*/src/**",
+        "chiaperf/*/package*.json",
+        "chiaperf/*/tsconfig.json"
       ],
       "headers": [
         {
@@ -847,7 +943,11 @@
         "**/*.dll",
         "**/*.exe",
         "**/*.bat",
-        "**/*.sh"
+        "**/*.sh",
+        "chiaperf/*/node_modules/**",
+        "chiaperf/*/src/**",
+        "chiaperf/*/package*.json",
+        "chiaperf/*/tsconfig.json"
       ],
       "headers": [
         {
@@ -881,7 +981,11 @@
         "**/*.dll",
         "**/*.exe",
         "**/*.bat",
-        "**/*.sh"
+        "**/*.sh",
+        "chiaperf/*/node_modules/**",
+        "chiaperf/*/src/**",
+        "chiaperf/*/package*.json",
+        "chiaperf/*/tsconfig.json"
       ],
       "headers": [
         {
@@ -915,7 +1019,11 @@
         "**/*.dll",
         "**/*.exe",
         "**/*.bat",
-        "**/*.sh"
+        "**/*.sh",
+        "chiaperf/*/node_modules/**",
+        "chiaperf/*/src/**",
+        "chiaperf/*/package*.json",
+        "chiaperf/*/tsconfig.json"
       ],
       "headers": [
         {
@@ -949,7 +1057,11 @@
         "**/*.dll",
         "**/*.exe",
         "**/*.bat",
-        "**/*.sh"
+        "**/*.sh",
+        "chiaperf/*/node_modules/**",
+        "chiaperf/*/src/**",
+        "chiaperf/*/package*.json",
+        "chiaperf/*/tsconfig.json"
       ],
       "headers": [
         {
@@ -983,7 +1095,11 @@
         "**/*.dll",
         "**/*.exe",
         "**/*.bat",
-        "**/*.sh"
+        "**/*.sh",
+        "chiaperf/*/node_modules/**",
+        "chiaperf/*/src/**",
+        "chiaperf/*/package*.json",
+        "chiaperf/*/tsconfig.json"
       ],
       "headers": [
         {
@@ -1017,7 +1133,11 @@
         "**/*.dll",
         "**/*.exe",
         "**/*.bat",
-        "**/*.sh"
+        "**/*.sh",
+        "chiaperf/*/node_modules/**",
+        "chiaperf/*/src/**",
+        "chiaperf/*/package*.json",
+        "chiaperf/*/tsconfig.json"
       ],
       "headers": [
         {
@@ -1051,7 +1171,11 @@
         "**/*.dll",
         "**/*.exe",
         "**/*.bat",
-        "**/*.sh"
+        "**/*.sh",
+        "chiaperf/*/node_modules/**",
+        "chiaperf/*/src/**",
+        "chiaperf/*/package*.json",
+        "chiaperf/*/tsconfig.json"
       ],
       "headers": [
         {
@@ -1085,7 +1209,11 @@
         "**/*.dll",
         "**/*.exe",
         "**/*.bat",
-        "**/*.sh"
+        "**/*.sh",
+        "chiaperf/*/node_modules/**",
+        "chiaperf/*/src/**",
+        "chiaperf/*/package*.json",
+        "chiaperf/*/tsconfig.json"
       ],
       "headers": [
         {
@@ -1119,7 +1247,11 @@
         "**/*.dll",
         "**/*.exe",
         "**/*.bat",
-        "**/*.sh"
+        "**/*.sh",
+        "chiaperf/*/node_modules/**",
+        "chiaperf/*/src/**",
+        "chiaperf/*/package*.json",
+        "chiaperf/*/tsconfig.json"
       ],
       "headers": [
         {
@@ -1153,7 +1285,11 @@
         "**/*.dll",
         "**/*.exe",
         "**/*.bat",
-        "**/*.sh"
+        "**/*.sh",
+        "chiaperf/*/node_modules/**",
+        "chiaperf/*/src/**",
+        "chiaperf/*/package*.json",
+        "chiaperf/*/tsconfig.json"
       ],
       "headers": [
         {
@@ -1187,7 +1323,11 @@
         "**/*.dll",
         "**/*.exe",
         "**/*.bat",
-        "**/*.sh"
+        "**/*.sh",
+        "chiaperf/*/node_modules/**",
+        "chiaperf/*/src/**",
+        "chiaperf/*/package*.json",
+        "chiaperf/*/tsconfig.json"
       ],
       "headers": [
         {
@@ -1221,7 +1361,11 @@
         "**/*.dll",
         "**/*.exe",
         "**/*.bat",
-        "**/*.sh"
+        "**/*.sh",
+        "chiaperf/*/node_modules/**",
+        "chiaperf/*/src/**",
+        "chiaperf/*/package*.json",
+        "chiaperf/*/tsconfig.json"
       ],
       "headers": [
         {

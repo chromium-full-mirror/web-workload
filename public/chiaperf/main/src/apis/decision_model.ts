@@ -11,12 +11,62 @@
 // labeled input, and `small` runs a balanced subset for backends that score
 // every option on each decide, such as the language-model backend on CPU.
 
-import { average, setProgress, updateUI } from '../runner.js';
+import {
+  type ApiConfig,
+  type Story,
+  type Summary,
+  average,
+  setProgress,
+  updateUI,
+} from '../runner.js';
 
-const EN_TEXT_INPUTS = Object.freeze([{ type: 'text', languages: ['en'] }]);
+interface Budget {
+  readonly labeledCases: number;
+  readonly typingSteps: number;
+  readonly extraDrafts: number;
+  readonly abortTrials: number;
+  readonly feedItems: number;
+}
+
+type ExpectedLabels = Readonly<Record<string, string>>;
+
+interface LabeledCase {
+  readonly input: string;
+  readonly expected: ExpectedLabels;
+}
+
+interface FeedItem {
+  readonly input: string;
+  readonly relevant: boolean;
+}
+
+interface Tally {
+  correct: number;
+  total: number;
+}
+
+interface DecisionStoryMetrics {
+  sessionCreationTimeMs: number;
+  coldDecideMs: number;
+  warmDecideMs: number[];
+  warmSessionCreationTimeMs?: number;
+  fullDraftDecideMs?: number;
+  finalResultLatencyMs?: number;
+  decideAfterAbortMs?: number[];
+  sequentialTotalMs?: number;
+  concurrentTotalMs?: number;
+  accuracy?: number;
+  meanConfidence?: number;
+  rankingPairAccuracy?: number;
+  [metricKey: string]: MetricValue;
+}
+
+const EN_TEXT_INPUTS = Object.freeze<readonly LanguageModelExpected[]>(
+  [{ type: 'text', languages: ['en'] }]
+);
 
 // Workload size for each `budget` URL parameter value.
-const BUDGETS = Object.freeze({
+const BUDGETS = Object.freeze<Record<'full' | 'small', Budget>>({
   full: Object.freeze({
     labeledCases: Infinity,
     typingSteps: 10,
@@ -34,7 +84,7 @@ const BUDGETS = Object.freeze({
 });
 
 // Use case 2: Instant intent routing & command discovery.
-const COMMAND_PALETTE_SCHEMA = Object.freeze({
+const COMMAND_PALETTE_SCHEMA = Object.freeze<DecisionModelCreateOptions>({
   expectedInputs: EN_TEXT_INPUTS,
   questions: [{
     id: 'command',
@@ -127,12 +177,13 @@ const COMMAND_EXAMPLES = Object.freeze({
 });
 
 // Round-robin over commands, so a `small` budget still covers several.
-const COMMAND_PALETTE_CASES = Object.freeze(roundRobin(
-  Object.entries(COMMAND_EXAMPLES).map(([command, inputs]) =>
-    inputs.map(input => ({ input, expected: { command } })))));
+const COMMAND_PALETTE_CASES: readonly LabeledCase[] = Object.freeze(
+  roundRobin(
+    Object.entries(COMMAND_EXAMPLES).map(([command, inputs]) =>
+      inputs.map(input => ({ input, expected: { command } })))));
 
 // Use case 1: Natural language to structured filters & semantic search.
-const HOTEL_FILTER_SCHEMA = Object.freeze({
+const HOTEL_FILTER_SCHEMA = Object.freeze<DecisionModelCreateOptions>({
   expectedInputs: EN_TEXT_INPUTS,
   questions: [
     {
@@ -170,7 +221,7 @@ const HOTEL_FILTER_SCHEMA = Object.freeze({
 
 // Only unambiguous answers are labeled. The first few cases cover every
 // property type, so a `small` budget still exercises each question.
-const HOTEL_FILTER_CASES = Object.freeze([
+const HOTEL_FILTER_CASES = Object.freeze<LabeledCase[]>([
   { input: 'dog-friendly hotel downtown that won\'t break the bank',
     expected: { pet_friendly: 'true', property_type: 'hotel',
                 price_tier: '1' } },
@@ -263,7 +314,7 @@ const HOTEL_FILTER_CASES = Object.freeze([
 ]);
 
 // Use case 3: Real-time writing feedback & pre-submission checks.
-const DRAFT_CHECK_SCHEMA = Object.freeze({
+const DRAFT_CHECK_SCHEMA = Object.freeze<DecisionModelCreateOptions>({
   expectedInputs: EN_TEXT_INPUTS,
   questions: [
     {
@@ -304,11 +355,11 @@ const BUG_REPORT_DRAFT =
   'can reach me at jordan.lee@example.com, and our API key is ' +
   'sk-live-4f9a8b7c6d5e4f3a2b1c if you need to check the server logs. ' +
   'Browser: Chrome on Windows 11.';
-const BUG_REPORT_EXPECTED =
+const BUG_REPORT_EXPECTED: ExpectedLabels =
   Object.freeze({ has_repro_steps: 'true', contains_pii: 'true' });
 
 // More finished drafts, checked once each for answer quality.
-const DRAFT_CASES = Object.freeze([
+const DRAFT_CASES: readonly LabeledCase[] = Object.freeze([
   { input: 'The settings page logo is slightly blurry on high-DPI screens. ' +
       'Everything else looks fine.',
     expected: { has_repro_steps: 'false', contains_pii: 'false' } },
@@ -344,7 +395,7 @@ const KEYSTROKE_INTERVAL_MS = 50;
 
 // Feed ranking: one score question over many inputs (the explainer's open
 // `decideBatch()` question).
-const FEED_RANKING_SCHEMA = Object.freeze({
+const FEED_RANKING_SCHEMA = Object.freeze<DecisionModelCreateOptions>({
   expectedInputs: EN_TEXT_INPUTS,
   questions: [{
     id: 'relevance',
@@ -409,26 +460,26 @@ const IRRELEVANT_HEADLINES = Object.freeze([
 
 // Alternates relevant and irrelevant items, so a `small` budget stays
 // balanced.
-const FEED_ITEMS = Object.freeze(roundRobin([
+const FEED_ITEMS: readonly FeedItem[] = Object.freeze(roundRobin([
   RELEVANT_HEADLINES.map(input => ({ input, relevant: true })),
   IRRELEVANT_HEADLINES.map(input => ({ input, relevant: false })),
 ]));
 
 // --- Helpers ---
 
-function getBudget() {
+function getBudget(): Budget {
   const name =
     new URLSearchParams(window.location.search).get('budget') ?? 'full';
   if (!Object.hasOwn(BUDGETS, name)) {
     throw new Error(`Unknown budget "${name}", expected one of: ` +
                     Object.keys(BUDGETS).join(', '));
   }
-  return BUDGETS[name];
+  return BUDGETS[name as keyof typeof BUDGETS];
 }
 
 // Interleaves `lists` item by item.
-function roundRobin(lists) {
-  const result = [];
+function roundRobin<T>(lists: readonly (readonly T[])[]): T[] {
+  const result: T[] = [];
   for (let i = 0; lists.some(list => i < list.length); i++) {
     for (const list of lists) {
       if (i < list.length) {
@@ -439,17 +490,21 @@ function roundRobin(lists) {
   return result;
 }
 
-function sleep(ms) {
+function sleep(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
 
-async function timed(fn) {
+async function timed<T>(fn: () => Promise<T>): Promise<[number, T]> {
   const start = performance.now();
   const result = await fn();
   return [performance.now() - start, result];
 }
 
-function tallyLabels(result, expected, tally) {
+function tallyLabels(
+  result: DecisionModelResult,
+  expected: ExpectedLabels,
+  tally: Tally
+): void {
   for (const [id, label] of Object.entries(expected)) {
     tally.total++;
     if (result[id]?.label === label) {
@@ -458,16 +513,16 @@ function tallyLabels(result, expected, tally) {
   }
 }
 
-function accuracyOf(tally) {
+function accuracyOf(tally: Tally): number {
   return tally.total ? tally.correct / tally.total : 0;
 }
 
-function confidencesOf(result) {
+function confidencesOf(result: DecisionModelResult): number[] {
   return Object.values(result).map(decision => decision.confidence);
 }
 
 // Prefixes of `text` cut at word boundaries, as a user types it.
-function typingPrefixes(text, steps) {
+function typingPrefixes(text: string, steps: number): string[] {
   const words = text.split(' ');
   return Array.from({ length: steps }, (_, i) => words
     .slice(0, Math.max(1, Math.round((words.length * (i + 1)) / steps)))
@@ -478,7 +533,10 @@ function typingPrefixes(text, steps) {
 // right order; ties count as half. This equals the area under the ROC curve
 // (AUC) of `scores` as a relevance classifier: 1 is a perfect ranking, and 0.5
 // is no better than chance.
-function rankingPairAccuracy(items, scores) {
+function rankingPairAccuracy(
+  items: readonly FeedItem[],
+  scores: readonly number[]
+): number {
   let ordered = 0;
   let pairs = 0;
   items.forEach((a, i) => items.forEach((b, j) => {
@@ -491,7 +549,7 @@ function rankingPairAccuracy(items, scores) {
   return pairs ? ordered / pairs : 0;
 }
 
-function status(message, done, total) {
+function status(message: string, done: number, total: number): void {
   updateUI('running', message, `${done}/${total}`, 'Deciding');
   setProgress((done / total) * 100);
 }
@@ -502,18 +560,22 @@ function status(message, done, total) {
 // page interactions measured against it. Subclasses implement run(), which
 // reports the session's first decide() as `coldDecideMs` and the sequential
 // decides after it as `warmDecideMs`.
-class DecisionModelStory {
-  constructor(name, createOptions) {
+class DecisionModelStory
+  implements Story<DecisionModelCreateOptions, DecisionStoryMetrics> {
+  readonly name: string;
+  readonly createOptions: DecisionModelCreateOptions;
+
+  constructor(name: string, createOptions: DecisionModelCreateOptions) {
     this.name = name;
     this.createOptions = createOptions;
   }
 
-  async run() {
+  async run(): Promise<DecisionStoryMetrics> {
     throw new Error(`${this.constructor.name} must implement run()`);
   }
 
   // Resolves to [creation time in ms, session].
-  createSession() {
+  createSession(): Promise<[number, DecisionModel]> {
     return timed(() => DecisionModel.create(this.createOptions));
   }
 }
@@ -521,17 +583,23 @@ class DecisionModelStory {
 // Decides every labeled input (the first decide is cold), then re-creates the
 // session while the model is still loaded.
 class LabeledCorpusStory extends DecisionModelStory {
-  constructor(name, createOptions, cases) {
+  private readonly cases: readonly LabeledCase[];
+
+  constructor(
+    name: string,
+    createOptions: DecisionModelCreateOptions,
+    cases: readonly LabeledCase[]
+  ) {
     super(name, createOptions);
     this.cases = cases;
   }
 
-  async run() {
+  override async run(): Promise<DecisionStoryMetrics> {
     const cases = this.cases.slice(0, getBudget().labeledCases);
     const [sessionCreationTimeMs, session] = await this.createSession();
-    const tally = { correct: 0, total: 0 };
-    const confidences = [];
-    const warmDecideMs = [];
+    const tally: Tally = { correct: 0, total: 0 };
+    const confidences: number[] = [];
+    const warmDecideMs: number[] = [];
     let coldDecideMs = 0;
     try {
       for (const [i, { input, expected }] of cases.entries()) {
@@ -566,21 +634,37 @@ class LabeledCorpusStory extends DecisionModelStory {
 // drafts for answer quality, an undebounced keystroke burst that aborts each
 // stale decide, and decides issued right after an abort.
 class DraftTypingStory extends DecisionModelStory {
-  constructor(name, createOptions, { draft, expected, cases }) {
+  private readonly draft: string;
+  private readonly expected: ExpectedLabels;
+  private readonly cases: readonly LabeledCase[];
+
+  constructor(
+    name: string,
+    createOptions: DecisionModelCreateOptions,
+    {
+      draft,
+      expected,
+      cases,
+    }: {
+      draft: string;
+      expected: ExpectedLabels;
+      cases: readonly LabeledCase[];
+    }
+  ) {
     super(name, createOptions);
     this.draft = draft;
     this.expected = expected;
     this.cases = cases;
   }
 
-  async run() {
+  override async run(): Promise<DecisionStoryMetrics> {
     const budget = getBudget();
     const [sessionCreationTimeMs, session] = await this.createSession();
     try {
       const prefixes = typingPrefixes(this.draft, budget.typingSteps);
-      const warmDecideMs = [];
+      const warmDecideMs: number[] = [];
       let coldDecideMs = 0;
-      let finalResult;
+      let finalResult!: DecisionModelResult;
       for (const [i, prefix] of prefixes.entries()) {
         status(`${this.name}: prefix ${i + 1}`, i, prefixes.length);
         const [ms, result] = await timed(() => session.decide(prefix));
@@ -592,7 +676,7 @@ class DraftTypingStory extends DecisionModelStory {
         finalResult = result;
       }
       console.log(`[${this.name}] final ->`, JSON.stringify(finalResult));
-      const tally = { correct: 0, total: 0 };
+      const tally: Tally = { correct: 0, total: 0 };
       tallyLabels(finalResult, this.expected, tally);
       const confidences = confidencesOf(finalResult);
 
@@ -627,11 +711,14 @@ class DraftTypingStory extends DecisionModelStory {
   // Undebounced typing: a decide per keystroke that aborts the stale one.
   // Returns how long the last decide takes to resolve after the last
   // keystroke.
-  async measureKeystrokeBurst(session, prefixes) {
+  async measureKeystrokeBurst(
+    session: DecisionModel,
+    prefixes: readonly string[]
+  ): Promise<number> {
     status(`${this.name}: keystroke burst`, 0, 1);
-    let controller;
-    let latest;
-    let lastKeystroke;
+    let controller: AbortController | undefined;
+    let latest!: Promise<DecisionModelResult>;
+    let lastKeystroke!: number;
     for (const prefix of prefixes) {
       if (controller) {
         await sleep(KEYSTROKE_INTERVAL_MS);
@@ -648,8 +735,11 @@ class DraftTypingStory extends DecisionModelStory {
 
   // Times a decide issued right after aborting an in-flight one, which shows
   // whether abort frees the backend.
-  async measureDecideAfterAbort(session, trials) {
-    const decideAfterAbortMs = [];
+  async measureDecideAfterAbort(
+    session: DecisionModel,
+    trials: number
+  ): Promise<number[]> {
+    const decideAfterAbortMs: number[] = [];
     for (let i = 0; i < trials; i++) {
       status(`${this.name}: abort trial ${i + 1}`, i, trials);
       const stale = new AbortController();
@@ -666,19 +756,26 @@ class DraftTypingStory extends DecisionModelStory {
 // Scores every item with the schema's score question, sequentially and then
 // all at once with Promise.all().
 class FeedRankingStory extends DecisionModelStory {
-  constructor(name, createOptions, items) {
+  private readonly items: readonly FeedItem[];
+  private readonly questionId: string;
+
+  constructor(
+    name: string,
+    createOptions: DecisionModelCreateOptions,
+    items: readonly FeedItem[]
+  ) {
     super(name, createOptions);
     this.items = items;
     this.questionId = createOptions.questions[0].id;
   }
 
-  async run() {
+  override async run(): Promise<DecisionStoryMetrics> {
     const items = this.items.slice(0, getBudget().feedItems);
     const [sessionCreationTimeMs, session] = await this.createSession();
     try {
-      const warmDecideMs = [];
+      const warmDecideMs: number[] = [];
       let coldDecideMs = 0;
-      const scores = [];
+      const scores: number[] = [];
       const sequentialStart = performance.now();
       for (const [i, { input }] of items.entries()) {
         status(`${this.name}: item ${i + 1}`, i, items.length);
@@ -691,7 +788,7 @@ class FeedRankingStory extends DecisionModelStory {
         // `score` was `expectedScore` before https://crrev.com/c/8788005. The
         // ranking only uses the order of the scores.
         const decision = result[this.questionId];
-        scores.push(decision.score ?? decision.expectedScore);
+        scores.push((decision.score ?? decision.expectedScore)!);
       }
       const sequentialTotalMs = performance.now() - sequentialStart;
       console.log(`[${this.name}] scores:`, JSON.stringify(scores));
@@ -713,7 +810,7 @@ class FeedRankingStory extends DecisionModelStory {
   }
 }
 
-const STORIES = Object.freeze({
+const STORIES: Readonly<Record<string, DecisionModelStory>> = Object.freeze({
   'intent_routing': new LabeledCorpusStory(
     'Intent Routing (Command Palette)', COMMAND_PALETTE_SCHEMA,
     COMMAND_PALETTE_CASES),
@@ -735,39 +832,48 @@ const STORIES = Object.freeze({
 
 // Formats a metric for its result card row: latencies (`*Ms`) in whole
 // milliseconds and scores to two decimals. Arrays show their average.
-function formatMetric(key, value) {
+function formatMetric(key: string, value: number | number[]): string {
   const shown = Array.isArray(value) ? average(value) : value;
   return key.endsWith('Ms') ? `${Math.round(shown)} ms` : shown.toFixed(2);
 }
 
-function createStoryCard(story, storyMetrics) {
+function createStoryCard(
+  story: Story<DecisionModelCreateOptions, DecisionStoryMetrics>,
+  storyMetrics: DecisionStoryMetrics
+): DocumentFragment {
   const template =
-    document.getElementById('decision-model-story-card-template');
-  const card = template.content.cloneNode(true);
-  card.querySelector('.story-name').textContent = story.name;
-  card.querySelector('.story-badge').textContent =
+    document.getElementById('decision-model-story-card-template') as HTMLTemplateElement;
+  const card = template.content.cloneNode(true) as DocumentFragment;
+  card.querySelector('.story-name')!.textContent = story.name;
+  card.querySelector('.story-badge')!.textContent =
     `${average(storyMetrics.warmDecideMs).toFixed(1)} ms/decide`;
-  for (const row of card.querySelectorAll('[data-metric]')) {
-    const value = storyMetrics[row.dataset.metric];
+  for (const row of card.querySelectorAll<HTMLElement>('[data-metric]')) {
+    const metricName = row.dataset.metric!;
+    const value = storyMetrics[metricName];
     if (value === undefined) {
       row.remove();
       continue;
     }
-    row.querySelector('.result-value').textContent =
-      formatMetric(row.dataset.metric, value);
+    row.querySelector('.result-value')!.textContent =
+      formatMetric(metricName, value);
   }
   return card;
 }
 
 // The gauge shows warm decide() latency, averaged over every story's warm
 // decides.
-function summarize(results) {
+function summarize(
+  results: Record<string, DecisionStoryMetrics>
+): Summary {
   const decides = Object.values(results).flatMap(
     storyMetrics => storyMetrics.warmDecideMs);
   return { value: average(decides).toFixed(1), label: 'ms/decide' };
 }
 
-export const API_CONFIG = Object.freeze({
+export const API_CONFIG = Object.freeze<ApiConfig<
+  DecisionModelCreateOptions,
+  DecisionStoryMetrics
+>>({
   name: 'decision_model',
   label: 'DecisionModel',
   // Backends keep their model loaded until the on-device model idle timeout;

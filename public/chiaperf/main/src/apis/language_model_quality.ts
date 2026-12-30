@@ -12,8 +12,15 @@
 // `tools/chiaperf/prepare_quality_datasets.py`. Pass `?qualityLimit=N` to
 // evaluate only the first N examples of each dataset (for smoke tests).
 
-import { setProgress, updateUI } from '../runner.js';
 import {
+  type ApiConfig,
+  type Story,
+  type Summary,
+  setProgress,
+  updateUI,
+} from '../runner.js';
+import {
+  type TranscriptErrorCount,
   MULTIPLE_CHOICE_LABELS,
   corpusWordErrorRate,
   extractShortAnswer,
@@ -23,25 +30,126 @@ import {
   transcriptErrors,
 } from './quality_metrics.js';
 
-const DATA_BASE_URL = new URL('../../dataset/', import.meta.url);
+interface QualityExampleBase {
+  id: string;
+}
+
+interface MultipleChoiceExample extends QualityExampleBase {
+  subject: string;
+  question: string;
+  choices: string[];
+  answer: string;
+}
+
+interface MmmuExample extends MultipleChoiceExample {
+  image: string;
+}
+
+interface LibriSpeechExample extends QualityExampleBase {
+  audio: string;
+  transcription: string;
+}
+
+interface QualityDialogueExample<
+  TTurn extends QualityExampleBase = QualityExampleBase,
+> extends QualityExampleBase {
+  turns: TTurn[];
+}
+
+interface QuacTurn extends QualityExampleBase {
+  question: string;
+  answers: string[];
+}
+
+interface QuacExample extends QualityDialogueExample<QuacTurn> {
+  title: string;
+  section_title: string;
+  context: string;
+}
+
+interface MultipleChoiceScore {
+  prediction: string | null;
+  correct: number;
+}
+
+interface LibriSpeechScore extends TranscriptErrorCount {
+  prediction: string;
+}
+
+interface QuacScore {
+  prediction: string;
+  f1: number;
+}
+
+interface QualityStoryMetrics {
+  accuracyScore?: number;
+  f1Score?: number;
+  wordErrorRate?: number;
+  numUnparsed?: number;
+  numErrors: number;
+  numSkippedTurns?: number;
+  meanPromptTimeMs: number;
+  [metricKey: string]: number | undefined;
+}
+
+interface QualityStory
+  extends Story<LanguageModelCreateOptions, QualityStoryMetrics> {
+  readonly headline: (metrics: QualityStoryMetrics) => Summary;
+}
+
+interface QualityDatasetBase<TScore extends object> {
+  readonly file: string;
+  readonly createOptions: LanguageModelCreateOptions;
+  readonly promptOptions: LanguageModelPromptOptions;
+  summarize(scores: TScore[]): Partial<QualityStoryMetrics>;
+  headline(metrics: QualityStoryMetrics): Summary;
+}
+
+interface SingleTurnQualityDataset<
+  TExample extends QualityExampleBase,
+  TScore extends object,
+> extends QualityDatasetBase<TScore> {
+  buildPrompt(
+    example: TExample
+  ): LanguageModelPrompt | Promise<LanguageModelPrompt>;
+  scoreExample(example: TExample, response: string): TScore;
+  buildTurnPrompt?: undefined;
+}
+
+interface MultiTurnQualityDataset<
+  TExample extends QualityDialogueExample<TTurn>,
+  TTurn extends QualityExampleBase,
+  TScore extends object,
+> extends QualityDatasetBase<TScore> {
+  buildTurnPrompt(
+    example: TExample,
+    turnIndex: number
+  ): LanguageModelPrompt | Promise<LanguageModelPrompt>;
+  scoreTurn(turn: TTurn, response: string): TScore;
+  buildPrompt?: undefined;
+}
+
+const DATA_BASE_URL = new URL('../../../dataset/', import.meta.url);
 
 // Request greedy decoding; Chrome maps 'most-predictable' to temperature 0 and
 // topK 1. Chrome only honors samplingMode when the AIPromptAPIParams Blink
 // feature is enabled, so by default sampling is not greedy and scores vary
 // slightly between runs. (The `temperature` and `topK` options are deprecated
 // and ignored on web pages.)
-const GREEDY_SAMPLING = Object.freeze({ samplingMode: 'most-predictable' });
-const TEXT_CREATE_OPTIONS = Object.freeze({
+const GREEDY_SAMPLING = Object.freeze<LanguageModelCreateOptions>({
+  samplingMode: 'most-predictable',
+});
+const TEXT_CREATE_OPTIONS = Object.freeze<LanguageModelCreateOptions>({
   ...GREEDY_SAMPLING,
   expectedInputs: [{ type: 'text', languages: ['en'] }],
   expectedOutputs: [{ type: 'text', languages: ['en'] }],
 });
-const IMAGE_CREATE_OPTIONS = Object.freeze({
+const IMAGE_CREATE_OPTIONS = Object.freeze<LanguageModelCreateOptions>({
   ...GREEDY_SAMPLING,
   expectedInputs: [{ type: 'text', languages: ['en'] }, { type: 'image' }],
   expectedOutputs: [{ type: 'text', languages: ['en'] }],
 });
-const AUDIO_CREATE_OPTIONS = Object.freeze({
+const AUDIO_CREATE_OPTIONS = Object.freeze<LanguageModelCreateOptions>({
   ...GREEDY_SAMPLING,
   expectedInputs: [{ type: 'text', languages: ['en'] }, { type: 'audio' }],
   expectedOutputs: [{ type: 'text', languages: ['en'] }],
@@ -49,7 +157,7 @@ const AUDIO_CREATE_OPTIONS = Object.freeze({
 const QUAC_SYSTEM_PROMPT =
   'Answer each question concisely using a short phrase from the passage. ' +
   'If the passage does not contain the answer, reply with CANNOTANSWER.';
-const QUAC_CREATE_OPTIONS = Object.freeze({
+const QUAC_CREATE_OPTIONS = Object.freeze<LanguageModelCreateOptions>({
   ...TEXT_CREATE_OPTIONS,
   initialPrompts: [{ role: 'system', content: QUAC_SYSTEM_PROMPT }],
 });
@@ -61,7 +169,7 @@ const QUAC_CREATE_OPTIONS = Object.freeze({
 // positional bias toward "A". Prompting for and constraining to a JSON object
 // keeps the prefix in-distribution and improves accuracy on both Nano v3 and
 // Gemma 4.
-const MULTIPLE_CHOICE_PROMPT_OPTIONS = Object.freeze({
+const MULTIPLE_CHOICE_PROMPT_OPTIONS = Object.freeze<LanguageModelPromptOptions>({
   responseConstraint: {
     type: 'object',
     properties: {
@@ -71,24 +179,24 @@ const MULTIPLE_CHOICE_PROMPT_OPTIONS = Object.freeze({
     additionalProperties: false,
   },
 });
-const DEFAULT_PROMPT_OPTIONS = Object.freeze({});
+const DEFAULT_PROMPT_OPTIONS = Object.freeze<LanguageModelPromptOptions>({});
 
-function qualityLimit() {
+function qualityLimit(): number {
   const value = new URLSearchParams(window.location.search).get('qualityLimit');
   const limit = Number.parseInt(value ?? '');
   return limit > 0 ? limit : Infinity;
 }
 
-async function loadJsonl(fileName) {
+async function loadJsonl<TExample>(fileName: string): Promise<TExample[]> {
   const response = await fetchAsset(fileName);
   const examples = (await response.text())
     .split('\n')
     .filter(line => line.trim())
-    .map(line => JSON.parse(line));
+    .map(line => JSON.parse(line) as TExample);
   return examples.slice(0, qualityLimit());
 }
 
-async function fetchAsset(path) {
+async function fetchAsset(path: string): Promise<Response> {
   const response = await fetch(new URL(path, DATA_BASE_URL));
   if (!response.ok) {
     throw new Error(`Failed to load ${path}: HTTP ${response.status}`);
@@ -98,7 +206,7 @@ async function fetchAsset(path) {
 
 // --- Dataset definitions ---
 
-function buildMultipleChoiceText(example) {
+function buildMultipleChoiceText(example: MultipleChoiceExample): string {
   const subject = example.subject.replaceAll('_', ' ');
   const choices = example.choices
     .map((choice, i) => `${MULTIPLE_CHOICE_LABELS[i]}. ${choice}`)
@@ -109,26 +217,33 @@ function buildMultipleChoiceText(example) {
     `${example.question}\n${choices}`;
 }
 
-function scoreMultipleChoice(example, response) {
+function scoreMultipleChoice(
+  example: MultipleChoiceExample,
+  response: string
+): MultipleChoiceScore {
   const prediction = parseMultipleChoice(response);
   return { prediction, correct: prediction === example.answer ? 1 : 0 };
 }
 
-function summarizeMultipleChoice(scores) {
+function summarizeMultipleChoice(
+  scores: MultipleChoiceScore[]
+): Partial<QualityStoryMetrics> {
   return {
     accuracyScore: mean(scores.map(s => s.correct)),
     numUnparsed: scores.filter(s => s.prediction === null).length,
   };
 }
 
-function accuracyHeadline(metrics) {
+function accuracyHeadline(metrics: QualityStoryMetrics): Summary {
   return {
-    value: `${(metrics.accuracyScore * 100).toFixed(1)}%`,
+    value: `${(metrics.accuracyScore! * 100).toFixed(1)}%`,
     label: 'accuracy',
   };
 }
 
-const MMLU = Object.freeze({
+const MMLU = Object.freeze<
+  SingleTurnQualityDataset<MultipleChoiceExample, MultipleChoiceScore>
+>({
   file: 'mmlu/test.jsonl',
   createOptions: TEXT_CREATE_OPTIONS,
   promptOptions: MULTIPLE_CHOICE_PROMPT_OPTIONS,
@@ -138,7 +253,9 @@ const MMLU = Object.freeze({
   headline: accuracyHeadline,
 });
 
-const MMMU = Object.freeze({
+const MMMU = Object.freeze<
+  SingleTurnQualityDataset<MmmuExample, MultipleChoiceScore>
+>({
   file: 'mmmu/val.jsonl',
   createOptions: IMAGE_CREATE_OPTIONS,
   promptOptions: MULTIPLE_CHOICE_PROMPT_OPTIONS,
@@ -157,7 +274,9 @@ const MMMU = Object.freeze({
   headline: accuracyHeadline,
 });
 
-const LIBRISPEECH = Object.freeze({
+const LIBRISPEECH = Object.freeze<
+  SingleTurnQualityDataset<LibriSpeechExample, LibriSpeechScore>
+>({
   file: 'librispeech_test_clean/test_clean.jsonl',
   createOptions: AUDIO_CREATE_OPTIONS,
   promptOptions: DEFAULT_PROMPT_OPTIONS,
@@ -183,12 +302,12 @@ const LIBRISPEECH = Object.freeze({
     wordErrorRate: corpusWordErrorRate(scores),
   }),
   headline: (metrics) => ({
-    value: `${(metrics.wordErrorRate * 100).toFixed(1)}%`,
+    value: `${(metrics.wordErrorRate! * 100).toFixed(1)}%`,
     label: 'WER',
   }),
 });
 
-function buildQuacTurnPrompt(example, turnIndex) {
+function buildQuacTurnPrompt(example: QuacExample, turnIndex: number): string {
   const question = example.turns[turnIndex].question;
   if (turnIndex > 0) return question;
   const heading = example.section_title
@@ -197,7 +316,9 @@ function buildQuacTurnPrompt(example, turnIndex) {
   return `Passage (${heading}):\n${example.context}\n\nQuestion: ${question}`;
 }
 
-const QUAC = Object.freeze({
+const QUAC = Object.freeze<
+  MultiTurnQualityDataset<QuacExample, QuacTurn, QuacScore>
+>({
   file: 'quac/val.jsonl',
   createOptions: QUAC_CREATE_OPTIONS,
   promptOptions: DEFAULT_PROMPT_OPTIONS,
@@ -210,46 +331,50 @@ const QUAC = Object.freeze({
     f1Score: mean(turnScores.map(s => s.f1)),
   }),
   headline: (metrics) => ({
-    value: `${(metrics.f1Score * 100).toFixed(1)}%`,
+    value: `${(metrics.f1Score! * 100).toFixed(1)}%`,
     label: 'F1',
   }),
 });
 
 // --- Story runner ---
 
-// Runs a quality dataset. Each JSONL entry is one example, and each example runs
-// in a fresh clone of baseSession so examples stay independent.
-//
-// Single-turn datasets define buildPrompt(example) and
-// scoreExample(example, response), and send one prompt per example.
-//
-// Multi-turn datasets define buildTurnPrompt(example, turnIndex) and
-// scoreTurn(turn, response), and each entry is a dialogue:
-//   {
-//     id: string,
-//     turns: [{ id: string, ... }],  // e.g. { id, question, answers }
-//     ...                            // dataset-specific fields passed to
-//                                    // buildTurnPrompt() (e.g. title,
-//                                    // section_title, context for QuAC)
-//   }
-// The turns of a dialogue run sequentially in the same clone, so they share
-// conversation history. After a failed turn, the rest of that dialogue is
-// skipped and counted in numSkippedTurns.
-function createQualityStory(key, name, dataset) {
-  const multiTurn = Boolean(dataset.buildTurnPrompt);
-  const turnsOf = multiTurn ? (example) => example.turns : (example) => [example];
-  const buildTurnPrompt = multiTurn
-    ? dataset.buildTurnPrompt
-    : (example) => dataset.buildPrompt(example);
-  const scoreTurn = multiTurn ? dataset.scoreTurn : dataset.scoreExample;
+type TurnDetail<TScore extends object> =
+  { id: string; response: string; error: string | undefined } & TScore;
 
+type QualityDetail<TScore extends object> =
+  | TurnDetail<TScore>
+  | { id: string; turns: TurnDetail<TScore>[] };
+
+function runQualityStory<
+  TExample extends QualityExampleBase,
+  TTurn extends QualityExampleBase,
+  TScore extends object,
+>(
+  key: string,
+  name: string,
+  dataset: QualityDatasetBase<TScore>,
+  {
+    multiTurn,
+    turnsOf,
+    buildTurnPrompt,
+    scoreTurn,
+  }: {
+    multiTurn: boolean;
+    turnsOf: (example: TExample) => readonly TTurn[];
+    buildTurnPrompt: (
+      example: TExample,
+      turnIndex: number
+    ) => LanguageModelPrompt | Promise<LanguageModelPrompt>;
+    scoreTurn: (turn: TTurn, response: string) => TScore;
+  }
+): QualityStory {
   return Object.freeze({
     name,
     createOptions: dataset.createOptions,
     headline: dataset.headline,
-    run: async () => {
+    run: async (): Promise<QualityStoryMetrics> => {
       updateUI('running', `Loading ${name} dataset...`, '--', 'Loading');
-      const examples = await loadJsonl(dataset.file);
+      const examples = await loadJsonl<TExample>(dataset.file);
       if (examples.length === 0) {
         throw new Error(`${name}: dataset ${dataset.file} is empty.`);
       }
@@ -258,9 +383,9 @@ function createQualityStory(key, name, dataset) {
 
       const totalTurns =
         examples.reduce((sum, example) => sum + turnsOf(example).length, 0);
-      const scores = [];
-      const promptTimesMs = [];
-      const details = [];
+      const scores: TScore[] = [];
+      const promptTimesMs: number[] = [];
+      const details: QualityDetail<TScore>[] = [];
       let completedTurns = 0;
       let numErrors = 0;
       let numSkippedTurns = 0;
@@ -268,7 +393,7 @@ function createQualityStory(key, name, dataset) {
         for (const [i, example] of examples.entries()) {
           const turns = turnsOf(example);
           const session = await baseSession.clone();
-          const turnDetails = [];
+          const turnDetails: TurnDetail<TScore>[] = [];
           try {
             let aborted = false;
             for (const [t, turn] of turns.entries()) {
@@ -284,7 +409,7 @@ function createQualityStory(key, name, dataset) {
               setProgress((100 * completedTurns) / totalTurns);
 
               let response = '';
-              let error;
+              let error: string | undefined;
               if (aborted) {
                 numSkippedTurns++;
                 error = 'skipped after previous turn error';
@@ -337,7 +462,59 @@ function createQualityStory(key, name, dataset) {
   });
 }
 
-const STORIES = Object.freeze({
+// Runs a quality dataset. Each JSONL entry is one example, and each example runs
+// in a fresh clone of baseSession so examples stay independent.
+//
+// Single-turn datasets define buildPrompt(example) and
+// scoreExample(example, response), and send one prompt per example.
+//
+// Multi-turn datasets define buildTurnPrompt(example, turnIndex) and
+// scoreTurn(turn, response), and each entry is a dialogue:
+//   {
+//     id: string,
+//     turns: [{ id: string, ... }],  // e.g. { id, question, answers }
+//     ...                            // dataset-specific fields passed to
+//                                    // buildTurnPrompt() (e.g. title,
+//                                    // section_title, context for QuAC)
+//   }
+// The turns of a dialogue run sequentially in the same clone, so they share
+// conversation history. After a failed turn, the rest of that dialogue is
+// skipped and counted in numSkippedTurns.
+function createQualityStory<
+  TExample extends QualityExampleBase,
+  TScore extends object,
+  TTurn extends QualityExampleBase = TExample,
+>(
+  key: string,
+  name: string,
+  dataset:
+    | SingleTurnQualityDataset<TExample, TScore>
+    | MultiTurnQualityDataset<
+        TExample & QualityDialogueExample<TTurn>,
+        TTurn,
+        TScore
+      >
+): QualityStory {
+  if (dataset.buildTurnPrompt) {
+    const multi = dataset;
+    return runQualityStory(key, name, multi, {
+      multiTurn: true,
+      turnsOf: (example: TExample & QualityDialogueExample<TTurn>) =>
+        example.turns,
+      buildTurnPrompt: (example, t) => multi.buildTurnPrompt(example, t),
+      scoreTurn: (turn, response) => multi.scoreTurn(turn, response),
+    });
+  }
+  const single = dataset;
+  return runQualityStory(key, name, single, {
+    multiTurn: false,
+    turnsOf: (example: TExample) => [example],
+    buildTurnPrompt: (example) => single.buildPrompt(example),
+    scoreTurn: (turn, response) => single.scoreExample(turn, response),
+  });
+}
+
+const STORIES: Readonly<Record<string, QualityStory>> = Object.freeze({
   'mmlu': createQualityStory('mmlu', 'Quality: MMLU (Text)', MMLU),
   'mmmu': createQualityStory('mmmu', 'Quality: MMMU (Image)', MMMU),
   'librispeech': createQualityStory(
@@ -347,25 +524,30 @@ const STORIES = Object.freeze({
 
 // --- Results ---
 
-function formatMetric(format, value) {
+function formatMetric(format: string | undefined, value: number): string {
   if (format === 'ms') return `${Math.round(value)} ms`;
   if (format === 'percent') return `${(value * 100).toFixed(1)}%`;
   return String(value);
 }
 
-function createStoryCard(story, storyMetrics) {
-  const template = document.getElementById('quality-story-card-template');
-  const card = template.content.cloneNode(true);
+function createStoryCard(
+  story: QualityStory,
+  storyMetrics: QualityStoryMetrics
+): DocumentFragment {
+  const template =
+    document.getElementById('quality-story-card-template') as HTMLTemplateElement;
+  const card = template.content.cloneNode(true) as DocumentFragment;
   const { value, label } = story.headline(storyMetrics);
-  card.querySelector('.story-name').textContent = story.name;
-  card.querySelector('.story-badge').textContent = `${value} ${label}`;
-  for (const row of card.querySelectorAll('[data-metric]')) {
-    const metricValue = storyMetrics[row.dataset.metric];
+  card.querySelector('.story-name')!.textContent = story.name;
+  card.querySelector('.story-badge')!.textContent = `${value} ${label}`;
+  for (const row of card.querySelectorAll<HTMLElement>('[data-metric]')) {
+    const metricName = row.dataset.metric!;
+    const metricValue = storyMetrics[metricName];
     if (metricValue === undefined) {
       row.remove();
       continue;
     }
-    row.querySelector('.result-value').textContent =
+    row.querySelector('.result-value')!.textContent =
       formatMetric(row.dataset.format, metricValue);
   }
   return card;
@@ -373,17 +555,21 @@ function createStoryCard(story, storyMetrics) {
 
 // The gauge shows mean score across stories, using max(0, 1 - WER) for
 // transcription stories.
-function summarize(results) {
+function summarize(results: Record<string, QualityStoryMetrics>): Summary {
   const scores = Object.values(results).map(
     storyMetrics =>
       storyMetrics.accuracyScore ??
       storyMetrics.f1Score ??
-      Math.max(0, 1 - storyMetrics.wordErrorRate),
+      Math.max(0, 1 - storyMetrics.wordErrorRate!),
   );
   return { value: `${(mean(scores) * 100).toFixed(1)}%`, label: 'score' };
 }
 
-export const API_CONFIG = Object.freeze({
+export const API_CONFIG = Object.freeze<ApiConfig<
+  LanguageModelCreateOptions,
+  QualityStoryMetrics,
+  QualityStory
+>>({
   name: 'language_model_quality',
   label: 'LanguageModel Quality',
   // Quality stories measure answer accuracy rather than cold-start latency, so
